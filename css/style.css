@@ -1,0 +1,905 @@
+:root {
+  --pink-glass-bg: rgba(255, 242, 246, 0.82);
+  --pink-glass-header: linear-gradient(135deg, rgba(244, 143, 177, 0.92), rgba(236, 112, 155, 0.92));
+  --pink-border: rgba(255, 255, 255, 0.75);
+  --pink-accent: #e96a96;
+  --pink-accent-hover: #d85280;
+  --pink-soft: #fce4ec;
+  --pink-text-dark: #4a2c38;
+  --pink-text-muted: #7d5666;
+  --glass-shadow: 0 14px 34px rgba(186, 85, 122, 0.18), 0 4px 12px rgba(0, 0, 0, 0.06), inset 0 1px 1px rgba(255, 255, 255, 0.9);
+}
+
+.manual-figure.manual-figure-large img {
+  max-height: 600px;
+  width: 100%;
+  object-fit: contain;
+}
+
+body {
+  margin: 0; padding: 0; display: flex;
+  background-color: #f0f0f0; font-family: sans-serif;
+  flex-direction: column; height: 100vh;
+  user-select: none; overflow: hidden;
+}
+
+#toolbar {
+  background: var(--pink-glass-bg) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--pink-text-dark) !important;
+  padding: 10px 14px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  z-index: 10;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--pink-border);
+  box-shadow: 0 6px 24px rgba(186, 85, 122, 0.14), inset 0 -1px 0 rgba(255, 255, 255, 0.7);
+}
+
+/* Кнопки верхнего тулбара (перебиваем inline style="background-color: #444;") */
+#toolbar button {
+  padding: 8px 13px;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.72) !important;
+  color: var(--pink-text-dark) !important;
+  border: 1px solid rgba(233, 106, 150, 0.35) !important;
+  border-radius: 11px !important;
+  font-weight: bold;
+  box-shadow: 0 3px 8px rgba(186, 85, 122, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition: all 0.18s ease;
+}
+
+#toolbar button:hover {
+  background: var(--pink-glass-header) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.75) !important;
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgba(233, 106, 150, 0.28);
+}
+#toolbar a.btn-download-desktop {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 13px;
+  cursor: pointer;
+  text-decoration: none;
+  font-size: 13.33px;
+    background: rgba(255, 255, 255, 0.72);
+  color: var(--pink-text-dark);
+  border: 1px solid rgba(233, 106, 150, 0.35);
+
+  border-radius: 11px;
+  font-weight: bold;
+  box-shadow: 0 3px 8px rgba(186, 85, 122, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  transition: all 0.18s ease;
+}
+
+#toolbar a.btn-download-desktop:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgba(233, 106, 150, 0.35);
+}
+
+/* Активная нажатая кнопка инструмента (например, «Создать лекало» или «Размеры») */
+#toolbar .btn-delete-mode-active,
+#toolbar .btn-toggle-active,
+#toolbar .btn-purple-active {
+  background: var(--pink-glass-header) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 0 4px 12px rgba(233, 106, 150, 0.38), inset 0 1px 2px rgba(255, 255, 255, 0.5) !important;
+}
+
+/* Селект «Отображать листы» на экране Раскладка */
+#layout-toolbar label {
+  color: var(--pink-text-dark) !important;
+  font-weight: bold;
+}
+
+#layout-toolbar select {
+  background: rgba(255, 255, 255, 0.8) !important;
+  color: var(--pink-text-dark) !important;
+  border: 1px solid rgba(233, 106, 150, 0.4) !important;
+  border-radius: 9px !important;
+  padding: 5px 8px !important;
+  font-weight: bold;
+}
+
+#main-app-logo {
+  height: 34px;
+  width: auto;
+  margin-left: auto;
+  padding-left: 15px;
+  pointer-events: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+button:hover { background-color: #777; }
+.btn-help { background-color: #2196F3; margin-left: auto; }
+.btn-help:hover { background-color: #1E88E5; }
+
+.btn-delete-mode-active,
+.btn-toggle-active,
+.btn-purple-active {
+  background-color: #ffffff !important;
+  color: #333333 !important;
+  border: 1px solid #ccc !important;
+  box-shadow: inset 0 2px 4px rgba(0,0,0,0.15);
+}
+
+#canvas-container { flex: 1; position: relative; background-color: #fafafa; overflow: hidden; cursor: default; }
+canvas { display: block; width: 100%; height: 100%; }
+
+/* HUD-панель (верхний правый угол) — фиксированная ширина, растёт только по высоте */
+#hud-panel {
+  position: absolute; top: 15px; right: 15px;
+  background: var(--pink-glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--pink-border);
+  border-left: 5px solid var(--pink-accent);
+  padding: 15px; border-radius: 16px;
+  box-shadow: var(--glass-shadow);
+  pointer-events: none;
+  width: 295px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column; gap: 6px; font-family: monospace; font-size: 13px; z-index: 5;
+  color: var(--pink-text-dark);
+}
+
+#hud-panel button, #hud-panel input, #hud-panel select, #hud-panel a { pointer-events: auto; }
+#hud-panel .btn-help {
+  background: var(--pink-glass-header) !important;
+  border: 1px solid rgba(255,255,255,0.6) !important;
+  color: white !important;
+  border-radius: 10px;
+  box-shadow: 0 4px 10px rgba(233, 106, 150, 0.25);
+}
+
+.txt-red { color: #d81b60; font-weight: bold; }
+.txt-green { color: #8e24aa; font-weight: bold; }
+.txt-blue {
+  color: var(--pink-text-dark); font-weight: bold;
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(244, 143, 177, 0.4);
+  padding: 6px 10px; border-radius: 10px; margin-top: 5px; font-family: sans-serif;
+}
+
+/* Плавающие панели инструментов (Контур, Калька, Миниатюра, Метр) */
+.drag-panel {
+  position: absolute;
+  background: var(--pink-glass-bg) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-radius: 18px !important;
+  box-shadow: var(--glass-shadow) !important;
+  display: none;
+  flex-direction: column;
+  border: 1px solid var(--pink-border) !important;
+  border-left: 1px solid var(--pink-border) !important;
+  z-index: 50;
+  color: var(--pink-text-dark);
+  overflow: hidden;
+}
+
+.panel-header {
+  background: var(--pink-glass-header) !important;
+  color: white !important;
+  padding: 10px 14px !important;
+  font-weight: bold;
+  font-size: 13px;
+  cursor: move;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+  text-shadow: 0 1px 2px rgba(150, 40, 80, 0.25);
+}
+
+.panel-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#pattern-tool-window { top: 80px; left: 20px; width: 270px; }
+#pattern-preview-window { top: 80px; left: 310px; width: 340px; }
+
+/* Поля ввода и селекты внутри окон */
+.form-group { display: flex; flex-direction: column; gap: 4px; }
+.form-group label { font-size: 12px; color: var(--pink-text-muted) !important; font-weight: bold; }
+.form-group select,
+.form-group input,
+.modal-window input[type="text"],
+.modal-window input[type="number"],
+.modal-window select,
+.sub-toolbar input {
+  padding: 7px 10px !important;
+  border: 1px solid rgba(233, 106, 150, 0.35) !important;
+  border-radius: 10px !important;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.78) !important;
+  color: var(--pink-text-dark) !important;
+  box-shadow: inset 0 1px 3px rgba(186, 85, 122, 0.08);
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.form-group select:focus,
+.form-group input:focus,
+.modal-window input:focus,
+.modal-window select:focus {
+  border-color: var(--pink-accent) !important;
+  background: #ffffff !important;
+  box-shadow: 0 0 0 3px rgba(233, 106, 150, 0.2);
+}
+
+#patternPreviewCanvas {
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(233, 106, 150, 0.3);
+  border-radius: 12px;
+  cursor: crosshair;
+}
+
+.info-box {
+  background: rgba(255, 255, 255, 0.65) !important;
+  border: 1px solid rgba(244, 143, 177, 0.45);
+  border-left: 4px solid var(--pink-accent) !important;
+  padding: 8px 11px !important;
+  font-size: 11px;
+  color: var(--pink-text-dark) !important;
+  line-height: 1.4;
+  border-radius: 12px !important;
+}
+
+/* Стало: */
+.modal-overlay {
+  display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  z-index: 100; justify-content: center; align-items: center;
+}
+
+.modal-window {
+  background: var(--pink-glass-bg) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  padding: 22px !important;
+  border-radius: 22px !important;
+  border: 1px solid var(--pink-border) !important;
+  box-shadow: var(--glass-shadow) !important;
+  width: 340px;
+  display: flex; flex-direction: column; gap: 12px;
+  color: var(--pink-text-dark) !important;
+}
+
+.modal-window h3,
+.modal-window h2 {
+  margin: 0 0 6px 0 !important;
+  color: #b83b6a !important;
+  border-bottom: 2px solid rgba(233, 106, 150, 0.35) !important;
+  padding-bottom: 8px !important;
+}
+
+.checkbox-group { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+.checkbox-group input[type="checkbox"] {
+  width: 17px; height: 17px; cursor: pointer;
+  accent-color: var(--pink-accent);
+}
+.checkbox-group label { font-size: 13px; font-weight: bold; color: var(--pink-text-dark) !important; cursor: pointer; }
+
+/* Кнопки внутри стеклянных окон и модалок */
+.modal-buttons { display: flex; gap: 10px; margin-top: 8px; }
+.modal-buttons button { flex: 1; }
+
+.modal-window button,
+.drag-panel button,
+.sub-toolbar button {
+  background: var(--pink-glass-header) !important;
+  color: white !important;
+  border: 1px solid rgba(255, 255, 255, 0.65) !important;
+  border-radius: 12px !important;
+  padding: 9px 14px !important;
+  font-weight: bold;
+  box-shadow: 0 4px 12px rgba(233, 106, 150, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+  transition: transform 0.12s ease, box-shadow 0.18s ease, filter 0.18s ease;
+}
+
+.modal-window button:hover,
+.drag-panel button:hover,
+.sub-toolbar button:hover {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(233, 106, 150, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
+}
+
+.modal-window button:active,
+.drag-panel button:active,
+.sub-toolbar button:active {
+  transform: translateY(1px);
+}
+
+/* Кнопки Отмена / Закрыть в мягком светло-розовом стекле */
+.modal-window button.btn-cancel,
+.btn-cancel {
+  background: rgba(255, 255, 255, 0.72) !important;
+  color: var(--pink-text-dark) !important;
+  border: 1px solid rgba(233, 106, 150, 0.35) !important;
+  box-shadow: 0 3px 8px rgba(186, 85, 122, 0.1) !important;
+}
+.modal-window button.btn-cancel:hover,
+.btn-cancel:hover {
+  background: rgba(255, 255, 255, 0.92) !important;
+}
+
+/* Плавающий пульт выделенного участка и метрики раскладки */
+.sub-toolbar,
+#nesting-metrics {
+  position: absolute;
+  background: var(--pink-glass-bg) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--pink-border) !important;
+  border-radius: 18px !important;
+  box-shadow: var(--glass-shadow) !important;
+  color: var(--pink-text-dark) !important;
+}
+
+#nesting-metrics {
+  top: 15px; right: 15px; padding: 15px;
+  display: none; flex-direction: column; gap: 6px; min-width: 250px;
+  font-family: monospace; font-size: 13px; z-index: 5;
+  border-right: 5px solid var(--pink-accent) !important;
+}
+
+/* Переключатель экранов внизу справа */
+#screen-switcher {
+  position: absolute; bottom: 15px; right: 15px;
+  background: var(--pink-glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--pink-border);
+  padding: 8px 10px; border-radius: 16px;
+  box-shadow: var(--glass-shadow);
+  display: flex; gap: 8px; z-index: 90;
+}
+.btn-screen {
+  padding: 7px 14px;
+  background: rgba(255, 255, 255, 0.65);
+  color: var(--pink-text-dark);
+  border: 1px solid rgba(233, 106, 150, 0.3);
+  border-radius: 11px;
+  font-weight: bold; cursor: pointer;
+}
+.btn-screen.active {
+  background: var(--pink-glass-header) !important;
+  color: white !important;
+  border-color: rgba(255, 255, 255, 0.7) !important;
+  box-shadow: 0 4px 12px rgba(233, 106, 150, 0.35);
+}
+
+.help-list { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.5; color: var(--pink-text-dark); }
+.help-list li { margin-bottom: 8px; }
+.key-badge {
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(233, 106, 150, 0.4);
+  color: #b83b6a;
+  padding: 2px 6px; border-radius: 6px; font-family: monospace; font-weight: bold; font-size: 13px;
+}
+
+/* Выпадающие меню тулбара */
+.dropdown { position: relative; display: inline-block; }
+.dropdown { position: relative; display: inline-block; }
+
+.dropdown-content {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  background-color: #333;
+  min-width: 230px;
+  box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2);
+  z-index: 1000;
+  border-radius: 8px;
+  padding: 5px 0;
+  margin-top: 0;
+}
+
+/* Невидимый мостик для мыши, чтобы меню не закрывалось при быстром движении */
+.dropdown::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: 8px;
+  background: transparent;
+}
+
+
+/* Выпадающие меню тулбара в розовом стекле */
+.dropdown { position: relative; display: inline-block; }
+
+.dropdown-content {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  background: rgba(255, 242, 246, 0.94) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  min-width: 235px;
+  box-shadow: var(--glass-shadow) !important;
+  z-index: 1000;
+  border: 1px solid var(--pink-border);
+  border-radius: 14px;
+  padding: 6px;
+  margin-top: 4px;
+}
+
+/* Невидимый мостик для курсора */
+.dropdown::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: 8px;
+  background: transparent;
+}
+
+.dropdown-content button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent !important;
+  color: var(--pink-text-dark) !important;
+  border: 1px solid transparent !important;
+  border-radius: 9px !important;
+  padding: 9px 12px !important;
+  margin-bottom: 2px;
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+.dropdown-content button:hover {
+  background: var(--pink-glass-header) !important;
+  color: #ffffff !important;
+}
+
+/* Кнопка «Удалить все ✖» остаётся с акцентом */
+.dropdown-content button[onclick="clearCanvas()"] {
+  color: #d81b60 !important;
+}
+.dropdown-content button[onclick="clearCanvas()"]:hover {
+  color: #ffffff !important;
+}
+
+.dropdown:hover .dropdown-content { display: block; }
+.dropdown-btn::after { content: ' ▼'; font-size: 10px; color: var(--pink-accent); }
+.dropdown-btn:hover::after { color: #ffffff; }
+
+/* Убираем нижний горизонтальный скролл у всего окна «Параметры раскладки» */
+#layout-params-overlay .modal-window {
+  width: 460px !important;
+  max-width: 94vw !important;
+  overflow-x: hidden !important;
+  box-sizing: border-box;
+}
+
+/* Делаем три верхних поля (Ширина, Длина, Комплектов) гибкими, чтобы они не распирали окно */
+#layout-params-overlay .modal-window > div:first-of-type {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px !important;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#layout-params-overlay .modal-window > div:first-of-type .form-group {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+
+#layout-params-overlay .modal-window > div:first-of-type input {
+  width: 100% !important;
+  box-sizing: border-box;
+}
+
+#layout-patterns-spec-table .checkbox-group span {
+  max-width: 185px;
+}
+/* Разрешаем клики по плашкам активных инструментов внутри HUD-панели */
+#hud-panel .active-tool-pill {
+  pointer-events: auto !important;
+}
+
+/* Блок активных инструментов внутри правого верхнего меню (#hud-panel) */
+#active-tools-dock {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(233, 106, 150, 0.35);
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  font-family: sans-serif;
+}
+
+#active-tools-dock .dock-title {
+  font-size: 11px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--pink-text-muted);
+  margin-bottom: 2px;
+}
+
+.active-tool-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(233, 106, 150, 0.38);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: bold;
+  color: var(--pink-text-dark);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(186, 85, 122, 0.08);
+  transition: all 0.16s ease;
+}
+
+.active-tool-pill:hover {
+  background: var(--pink-glass-header);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.75);
+  transform: translateX(-2px);
+}
+
+.active-tool-pill .pill-close {
+  font-size: 14px;
+  opacity: 0.8;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.active-tool-pill:hover .pill-close {
+  opacity: 1;
+}
+/* Оформление расширенной инструкции пользователя */
+.manual-modal-window {
+  width: 820px !important;
+  max-width: 94vw !important;
+  max-height: 88vh !important;
+  display: flex;
+  flex-direction: column;
+}
+
+.manual-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-bottom: 2px solid rgba(233, 106, 150, 0.35);
+  padding-bottom: 10px;
+}
+
+.manual-header h2 {
+  border-bottom: none !important;
+  padding-bottom: 0 !important;
+  margin: 0 !important;
+}
+
+.manual-logo {
+  height: 46px;
+  width: auto;
+  flex-shrink: 0;
+}
+
+.manual-subtitle {
+  margin: 3px 0 0 0;
+  font-size: 12px;
+  color: var(--pink-text-muted);
+  font-weight: bold;
+}
+
+.manual-scroll-body {
+  overflow-y: auto;
+  padding-right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  line-height: 1.5;
+  font-size: 13.5px;
+}
+
+.manual-scroll-body h3 {
+  margin: 10px 0 2px 0 !important;
+  font-size: 17px;
+  color: #ad1457 !important;
+}
+
+.manual-scroll-body h4 {
+  margin: 4px 0 0 0;
+  font-size: 14px;
+  color: #880e4f;
+}
+
+.manual-card {
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(233, 106, 150, 0.28);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.manual-card p {
+  margin: 0;
+}
+
+.manual-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.manual-figure {
+  margin: 0;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(233, 106, 150, 0.3);
+  border-radius: 12px;
+  padding: 8px;
+  text-align: center;
+}
+
+.manual-figure img {
+  max-width: 100%;
+  max-height: 290px;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+  display: block;
+  margin: 0 auto;
+}
+
+.manual-figure figcaption {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--pink-text-muted);
+  font-style: italic;
+}
+
+.manual-dedication {
+  background: linear-gradient(135deg, rgba(255, 228, 238, 0.9), rgba(255, 245, 248, 0.95));
+  border: 1px solid rgba(233, 106, 150, 0.45);
+  border-left: 5px solid #e91e63;
+  border-radius: 14px;
+  padding: 12px 16px;
+  text-align: center;
+  font-size: 14px;
+  color: #880e4f;
+}
+/* Квадратный электронный шрифт как на цифровых табло и калькуляторах */
+.pink-calc-lcd {
+  width: 100% !important;
+  box-sizing: border-box !important;
+  background: linear-gradient(180deg, #fce4ec 0%, #f4c2d4 100%) !important;
+  border: 1px solid rgba(173, 20, 87, 0.4) !important;
+  border-radius: 8px !important;
+  padding: 8px 10px !important;
+  font-family: 'Orbitron', 'Consolas', monospace !important;
+  font-size: 20px !important;
+  font-weight: 900 !important;
+  color: #3d091e !important;
+  text-align: right;
+  letter-spacing: 2px;
+  box-shadow: inset 0 2px 5px rgba(136, 14, 79, 0.22);
+}
+
+/* --- РОЗОВЫЙ НАСТОЛЬНЫЙ КАЛЬКУЛЯТОР ALKA-888X --- */
+.pink-calc-body {
+  width: 312px !important;
+  min-width: 312px !important;
+  background: linear-gradient(165deg, rgba(255, 224, 236, 0.96), rgba(248, 187, 208, 0.94)) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 2px solid rgba(255, 255, 255, 0.85) !important;
+  border-radius: 22px !important;
+  box-shadow: 0 18px 38px rgba(173, 20, 87, 0.25), inset 0 2px 4px rgba(255, 255, 255, 0.9) !important;
+  padding: 0 0 14px 0 !important;
+  z-index: 95;
+  user-select: none;
+  box-sizing: border-box !important;
+}
+
+.pink-calc-header {
+  border-radius: 20px 20px 0 0 !important;
+  padding: 9px 14px !important;
+  font-size: 12px !important;
+  letter-spacing: 0.4px;
+}
+
+.pink-calc-screen-frame {
+  margin: 10px 12px 6px 12px;
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 2px solid rgba(233, 106, 150, 0.45);
+  border-radius: 14px;
+  box-shadow: inset 0 2px 6px rgba(136, 14, 79, 0.14);
+}
+
+.pink-calc-screen-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10.5px;
+  color: #880e4f;
+  margin-bottom: 4px;
+  font-weight: bold;
+}
+
+#calc-mem-indicator {
+  background: #ad1457;
+  color: #fff;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+}
+
+.calc-copy-btn {
+  background: rgba(233, 106, 150, 0.18) !important;
+  border: 1px solid rgba(233, 106, 150, 0.4) !important;
+  color: #880e4f !important;
+  border-radius: 6px !important;
+  padding: 2px 7px !important;
+  font-size: 10px !important;
+  min-width: 0 !important;
+  cursor: pointer;
+}
+
+.calc-copy-btn:hover {
+  background: #e96a96 !important;
+  color: #fff !important;
+}
+
+/* Семисегментный ЖК-экран как на часах и калькуляторах */
+.pink-calc-lcd {
+  width: 100% !important;
+  box-sizing: border-box !important;
+  background: linear-gradient(180deg, #fce4ec 0%, #f4c2d4 100%) !important;
+  border: 1px solid rgba(173, 20, 87, 0.4) !important;
+  border-radius: 8px !important;
+  padding: 8px 10px !important;
+  font-family: 'DSEG7-Classic', 'Consolas', monospace !important;
+  font-size: 21px !important;
+  font-weight: normal !important;
+  color: #3d091e !important;
+  text-align: right;
+  letter-spacing: 1.5px;
+  box-shadow: inset 0 2px 5px rgba(136, 14, 79, 0.22);
+}
+
+.pink-calc-solar-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 14px 8px 14px;
+}
+
+.pink-calc-model {
+  font-weight: 900;
+  font-size: 13px;
+  color: #880e4f;
+  letter-spacing: 0.5px;
+}
+
+.pink-calc-submodel {
+  font-size: 8.5px;
+  font-weight: bold;
+  color: #ad1457;
+  opacity: 0.8;
+}
+
+/* Солнечная батарея */
+.pink-calc-solar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: 84px;
+  height: 20px;
+  background: #5c2a3e;
+  border: 1.5px solid rgba(255, 255, 255, 0.8);
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,0.4);
+}
+
+.pink-calc-solar span {
+  border-right: 1px solid rgba(244, 143, 177, 0.35);
+}
+.pink-calc-solar span:last-child { border-right: none; }
+
+/* Сетка кнопок (6 равных колонок без обрезания справа) */
+.pink-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  padding: 0 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.calc-btn {
+  width: 100% !important;
+  min-width: 0 !important;
+  height: 34px;
+  border-radius: 9px !important;
+  font-weight: 800 !important;
+  font-size: 12px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 0 rgba(173, 20, 87, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.calc-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(173, 20, 87, 0.28) !important;
+}
+
+.calc-btn-num {
+  background: rgba(255, 255, 255, 0.88) !important;
+  color: #4a2c38 !important;
+  border: 1px solid rgba(233, 106, 150, 0.35) !important;
+  font-size: 14px !important;
+}
+
+.calc-btn-fn {
+  background: rgba(248, 187, 208, 0.72) !important;
+  color: #880e4f !important;
+  border: 1px solid rgba(233, 106, 150, 0.45) !important;
+  font-size: 11px !important;
+}
+
+.calc-btn-op {
+  background: rgba(244, 143, 177, 0.85) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.7) !important;
+  font-size: 15px !important;
+}
+
+.calc-btn-ac, .calc-btn-ce {
+  background: linear-gradient(135deg, #f06292, #d81b60) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.8) !important;
+  font-size: 10.5px !important;
+}
+
+/* Высокие кнопки + и = на 2 ряда справа */
+.calc-btn-plus {
+  grid-column: 5;
+  grid-row: 4 / span 2;
+  height: 100% !important;
+}
+
+.calc-btn-equals {
+  grid-column: 6;
+  grid-row: 4 / span 2;
+  height: 100% !important;
+  background: linear-gradient(135deg, #ec407a, #ad1457) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  font-size: 17px !important;
+}
