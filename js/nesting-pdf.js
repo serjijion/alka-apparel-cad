@@ -6,35 +6,41 @@
 // --- 1. СБОРКА И АВТО-РАСКЛАДКА НА WEB WORKER ---
 
 function rebuildLayoutInstances() {
-    layoutInstances = []; // Очищаем массив раскладки перед сборкой
+    const prevMap = new Map();
+    (layoutInstances || []).forEach(item => {
+        prevMap.set(item.id, { x: item.x, y: item.y, rotation: item.rotation });
+    });
+
+    layoutInstances = [];
     let rowIdx = 0;
 
-    // Пробегаемся по абсолютно всем физическим инстансам (включая дубликаты) с экрана Лекал
     patternInstances.forEach((patternInst, instIdx) => {
         const tpl = patternTemplates.find(t => t.id === patternInst.templateId);
         if (!tpl) return;
-        // Умножаем каждый существующий инстанс на количество затребованных комплектов кроя
         for (let k = 0; k < layoutTotalSetsCount; k++) {
-            // Переносим сам инстанс (или его дубликат)
+            const origId = 'lay_' + patternInst.id + '_set' + k + '_orig';
+            const savedOrig = prevMap.get(origId);
             layoutInstances.push({
-                id: 'lay_' + patternInst.id + '_set' + k + '_orig',
+                id: origId,
                 templateId: tpl.id,
-                x: 100 + (k * 50) + (instIdx * 20), // Смещаем, чтобы детали не слипались при старте
-                y: 100 + (rowIdx * 100),
-                rotation: patternInst.rotation, // Наследуем исходный поворот с экрана лекал
+                x: savedOrig ? savedOrig.x : (100 + (k * 50) + (instIdx * 20)),
+                y: savedOrig ? savedOrig.y : (100 + (rowIdx * 100)),
+                rotation: savedOrig ? savedOrig.rotation : patternInst.rotation,
                 isMirrored: false,
                 isLayoutClone: true,
                 allowanceCache: null
             });
-            // Если для этого типа лекала в паспорте взведена галочка парного кроя — создаем зеркальную копию
+
             if (tpl.requirePhysicalMirrorPair) {
+                const mirId = 'lay_' + patternInst.id + '_set' + k + '_mir';
+                const savedMir = prevMap.get(mirId);
                 layoutInstances.push({
-                    id: 'lay_' + patternInst.id + '_set' + k + '_mir',
+                    id: mirId,
                     templateId: tpl.id,
-                    x: 100 + (k * 50) + (instIdx * 20),
-                    y: 150 + (rowIdx * 100),
-                    rotation: patternInst.rotation,
-                    isMirrored: true, // Помечаем как парную
+                    x: savedMir ? savedMir.x : (100 + (k * 50) + (instIdx * 20)),
+                    y: savedMir ? savedMir.y : (150 + (rowIdx * 100)),
+                    rotation: savedMir ? savedMir.rotation : patternInst.rotation,
+                    isMirrored: true,
                     isLayoutClone: true,
                     allowanceCache: null
                 });
@@ -42,7 +48,7 @@ function rebuildLayoutInstances() {
         }
         rowIdx += tpl.requirePhysicalMirrorPair ? 2 : 1;
     });
-    calculateNestingMetrics(); // Пересчитываем швейную площадь
+    calculateNestingMetrics();
 }
 
 let activeNestingJobId = 0;
@@ -125,8 +131,12 @@ function runAutoNesting() {
                     const p2 = transformedPts[(i + 1) % transformedPts.length];
                     clockSum += (p2.x - p1.x) * (p2.y + p1.y);
                 }
-                const orderedPts = clockSum > 0 ? transformedPts.slice().reverse() : transformedPts;
-                const fullAllowancePoly = calculatePolygonAllowance(orderedPts, tpl.seamAllowance);
+                                const orderedPts = clockSum > 0 ? transformedPts.slice().reverse() : transformedPts;
+                const varFoldEdge = typeof getTransformedFoldEdge === 'function'
+                    ? getTransformedFoldEdge(tpl, { x: 0, y: 0, isMirrored: inst.isMirrored }, localCenter, radFinal)
+                    : null;
+                const fullAllowancePoly = calculatePolygonAllowance(orderedPts, tpl.seamAllowance, varFoldEdge);
+
                 // Упрощаем полигон для сверхбыстрой проверки пересечений (точность 1.5 px = 0.75 мм)
                 const fastPoly = simplifyPolyForNesting(fullAllowancePoly, 1.5);
 
@@ -643,17 +653,21 @@ function exportLayout(format) {
             oCtx.stroke();
             oCtx.setLineDash([]);
 
-            // Внешний контур раскроя (с припуском на шов)
+                        // Внешний контур раскроя (с припуском на шов)
             oCtx.beginPath();
-            let polyWithAllowance = calculatePolygonAllowance(drawPoints, tpl.seamAllowance);
+            const imgFoldEdge = typeof getTransformedFoldEdge === 'function'
+                ? getTransformedFoldEdge(tpl, inst, localCenter, rad)
+                : null;
+            let polyWithAllowance = calculatePolygonAllowance(drawPoints, tpl.seamAllowance, imgFoldEdge);
             let clockSum = 0;
             for (let i = 0; i < drawPoints.length; i++) {
                 const p1 = drawPoints[i], p2 = drawPoints[(i + 1) % drawPoints.length];
                 clockSum += (p2.x - p1.x) * (p2.y + p1.y);
             }
             if (clockSum > 0) {
-                polyWithAllowance = calculatePolygonAllowance(drawPoints.slice().reverse(), tpl.seamAllowance);
+                polyWithAllowance = calculatePolygonAllowance(drawPoints.slice().reverse(), tpl.seamAllowance, imgFoldEdge);
             }
+
             polyWithAllowance.forEach((pt, idx) => {
                 if (idx === 0) oCtx.moveTo(pt.x, pt.y); else oCtx.lineTo(pt.x, pt.y);
             });
@@ -677,6 +691,27 @@ function exportLayout(format) {
             oCtx.lineWidth = 1.6;
             oCtx.stroke();
             oCtx.restore();
+            // Т-образные надсечки во внутрь изделия
+            if (tpl.notches && tpl.notches.length > 0) {
+                const stemLen = 0.8 * PIXELS_PER_CM;
+                const capHalf = 0.35 * PIXELS_PER_CM;
+                oCtx.strokeStyle = '#222222';
+                oCtx.lineWidth = 1.6;
+                tpl.notches.forEach(n => {
+                    const baseAbs = getAbsolutePoints([{ x: n.x, y: n.y }])[0];
+                    const tipAbs = getAbsolutePoints([{ x: n.x + n.nx * stemLen, y: n.y + n.ny * stemLen }])[0];
+                    const dx = tipAbs.x - baseAbs.x, dy = tipAbs.y - baseAbs.y;
+                    const len = Math.hypot(dx, dy) || 1;
+                    const ux = dx / len, uy = dy / len;
+                    oCtx.beginPath();
+                    oCtx.moveTo(baseAbs.x, baseAbs.y);
+                    oCtx.lineTo(tipAbs.x, tipAbs.y);
+                    oCtx.moveTo(tipAbs.x - (-uy) * capHalf, tipAbs.y - ux * capHalf);
+                    oCtx.lineTo(tipAbs.x + (-uy) * capHalf, tipAbs.y + ux * capHalf);
+                    oCtx.stroke();
+                });
+            }
+
 
             // Внутренние вытачки и выход сторон на припуск
             if (tpl.darts && tpl.darts.length > 0) {
@@ -790,6 +825,244 @@ function exportLayout(format) {
 
         currentStatusLog = `Раскладка сохранена в изображение "${fileName}"!`;
         draw();
+    }
+        if (format === 'plt') {
+        // Стандарт HPGL: 1 мм = 40 единиц плоттера (plotter units)
+        // Исходим из масштаба холста: 1 см = PIXELS_PER_CM px => 1 px = (10 / PIXELS_PER_CM) мм
+        const HPGL_UNITS_PER_MM = 40;
+        const pxToHpgl = (10 / PIXELS_PER_CM) * HPGL_UNITS_PER_MM;
+
+        const sheetW_hpgl = Math.round(layoutSheetWidth * 10 * HPGL_UNITS_PER_MM);
+        const sheetH_hpgl = Math.round(layoutSheetHeight * 10 * HPGL_UNITS_PER_MM);
+
+        // Вспомогательная функция перевода координат холста в координаты плоттера (ось Y снизу вверх)
+        const toHpglPt = (xPx, yPx) => ({
+            x: Math.round(xPx * pxToHpgl),
+            y: Math.round(sheetH_hpgl - (yPx * pxToHpgl))
+        });
+
+        const commands = [
+            'IN;',      // Инициализация плоттера
+            'SP1;',     // Выбор пера/инструмента №1 (основной контур)
+            `PU0,0;`,
+            `PD${sheetW_hpgl},0,${sheetW_hpgl},${sheetH_hpgl},0,${sheetH_hpgl},0,0;`, // Рамка настила
+            'PU;'
+        ];
+
+        const drawHpglPolyline = (pts, closed = false) => {
+            if (!pts || pts.length < 2) return;
+            const first = toHpglPt(pts[0].x, pts[0].y);
+            commands.push(`PU${first.x},${first.y};`);
+            const coords = [];
+            for (let i = 1; i < pts.length; i++) {
+                const p = toHpglPt(pts[i].x, pts[i].y);
+                coords.push(`${p.x},${p.y}`);
+            }
+            if (closed) {
+                coords.push(`${first.x},${first.y}`);
+            }
+            commands.push(`PD${coords.join(',')};`);
+            commands.push('PU;');
+        };
+
+        // Векторная отрисовка текста для плоттера (защита от проблем с кодировкой кириллицы на станках)
+        const drawHpglVectorText = (text, centerXPx, centerYPx, charHeightMm = 4) => {
+            if (!text || typeof ALKA_VECTOR_FONT === 'undefined') return;
+            const scale = (charHeightMm / 10) * HPGL_UNITS_PER_MM;
+            const charWidth = 5 * scale;
+            const gap = 2 * scale;
+            const center = toHpglPt(centerXPx, centerYPx);
+            let curX = center.x - ((text.length * (charWidth + gap)) / 2);
+
+            for (let i = 0; i < text.length; i++) {
+                const ch = text[i].toUpperCase();
+                const strokes = ALKA_VECTOR_FONT[ch] || ALKA_VECTOR_FONT[' '];
+                strokes.forEach(seg => {
+                    const x1 = Math.round(curX + seg[0] * scale);
+                    const y1 = Math.round(center.y + (seg[1] - 5) * scale);
+                    const x2 = Math.round(curX + seg[2] * scale);
+                    const y2 = Math.round(center.y + (seg[3] - 5) * scale);
+                    commands.push(`PU${x1},${y1};PD${x2},${y2};`);
+                });
+                curX += charWidth + gap;
+            }
+            commands.push('PU;');
+        };
+
+        // Отрисовка всех разложенных лекал
+        layoutInstances.forEach(inst => {
+            const tpl = patternTemplates.find(t => t.id === inst.templateId);
+            if (!tpl || !tpl.points || tpl.points.length === 0) return;
+
+            const localCenter = getPolygonCenter(tpl.points);
+            const currentAngle = inst.rotation + (90 - tpl.grainAngle);
+            const rad = (currentAngle * Math.PI) / 180;
+            const cosA = Math.cos(rad);
+            const sinA = Math.sin(rad);
+
+            const getAbsolutePoints = (pts) => {
+                return pts.map(pt => {
+                    const mirY = inst.isMirrored ? (localCenter.y - (pt.y - localCenter.y)) : pt.y;
+                    return {
+                        x: inst.x + (pt.x * cosA - mirY * sinA),
+                        y: inst.y + (pt.x * sinA + mirY * cosA)
+                    };
+                });
+            };
+
+            const drawPoints = getAbsolutePoints(tpl.points);
+
+            // 1. Внешний контур раскроя (с припуском на шов)
+            let clockSum = 0;
+            for (let i = 0; i < drawPoints.length; i++) {
+                const p1 = drawPoints[i];
+                const p2 = drawPoints[(i + 1) % drawPoints.length];
+                clockSum += (p2.x - p1.x) * (p2.y + p1.y);
+            }
+                        const orderedPts = clockSum > 0 ? drawPoints.slice().reverse() : drawPoints;
+            const pltFoldEdge = typeof getTransformedFoldEdge === 'function'
+                ? getTransformedFoldEdge(tpl, inst, localCenter, rad)
+                : null;
+            const polyWithAllowance = calculatePolygonAllowance(orderedPts, tpl.seamAllowance, pltFoldEdge);
+
+            drawHpglPolyline(polyWithAllowance, true);
+            // 1.5. Т-образные надсечки во внутрь изделия — инструмент №2
+            if (tpl.notches && tpl.notches.length > 0) {
+                commands.push('SP2;');
+                const stemLen = 0.8 * PIXELS_PER_CM;
+                const capHalf = 0.35 * PIXELS_PER_CM;
+                tpl.notches.forEach(n => {
+                    const baseAbs = getAbsolutePoints([{ x: n.x, y: n.y }])[0];
+                    const tipAbs = getAbsolutePoints([{ x: n.x + n.nx * stemLen, y: n.y + n.ny * stemLen }])[0];
+                    const dx = tipAbs.x - baseAbs.x, dy = tipAbs.y - baseAbs.y;
+                    const len = Math.hypot(dx, dy) || 1;
+                    const ux = dx / len, uy = dy / len;
+                    drawHpglPolyline([baseAbs, tipAbs], false);
+                    drawHpglPolyline([
+                        { x: tipAbs.x - (-uy) * capHalf, y: tipAbs.y - ux * capHalf },
+                        { x: tipAbs.x + (-uy) * capHalf, y: tipAbs.y + ux * capHalf }
+                    ], false);
+                });
+                commands.push('SP1;');
+            }
+
+
+            // 2. Внутренние вытачки и выходы сторон на припуск (перо №2 для разметки)
+            if (tpl.darts && tpl.darts.length > 0) {
+                commands.push('SP2;');
+                tpl.darts.forEach(dartItem => {
+                    const rawPoly = Array.isArray(dartItem) ? dartItem : dartItem.poly;
+                    const extEndpoints = Array.isArray(dartItem) ? [] : (dartItem.extendEndpoints || []);
+                    const drawDart = getAbsolutePoints(rawPoly);
+                    drawHpglPolyline(drawDart, true);
+
+                    if (extEndpoints.length > 0 && tpl.seamAllowance > 0 && typeof rayIntersectPolygon === 'function') {
+                        const n = drawDart.length;
+                        extEndpoints.forEach(ep => {
+                            const absEp = getAbsolutePoints([ep.p1, ep.p2]);
+                            absEp.forEach(targetPt => {
+                                let vIdx = -1, minDist = 3;
+                                for (let k = 0; k < n; k++) {
+                                    const d = Math.hypot(drawDart[k].x - targetPt.x, drawDart[k].y - targetPt.y);
+                                    if (d < minDist) { minDist = d; vIdx = k; }
+                                }
+                                if (vIdx !== -1) {
+                                    const currV = drawDart[vIdx];
+                                    const prevV = drawDart[(vIdx - 1 + n) % n];
+                                    const nextV = drawDart[(vIdx + 1) % n];
+                                    const otherEnd = (targetPt === absEp[0]) ? absEp[1] : absEp[0];
+                                    const neighborV = Math.hypot(prevV.x - otherEnd.x, prevV.y - otherEnd.y) > Math.hypot(nextV.x - otherEnd.x, nextV.y - otherEnd.y)
+                                        ? prevV : nextV;
+                                    const rayDir = { x: currV.x - neighborV.x, y: currV.y - neighborV.y };
+                                    const hitPt = rayIntersectPolygon(currV, rayDir, polyWithAllowance);
+                                    if (hitPt) {
+                                        drawHpglPolyline([currV, hitPt], false);
+                                    }
+                                }
+                            });
+                        });
+                    }
+                });
+                commands.push('SP1;');
+            }
+
+            // 3. Стрелка долевой нити
+            commands.push('SP2;');
+            const arrowLen = 35;
+            const headLen = 12;
+            drawHpglPolyline([
+                { x: inst.x, y: inst.y - arrowLen },
+                { x: inst.x, y: inst.y + arrowLen }
+            ], false);
+            drawHpglPolyline([
+                { x: inst.x - headLen * 0.5, y: inst.y - arrowLen + headLen },
+                { x: inst.x, y: inst.y - arrowLen },
+                { x: inst.x + headLen * 0.5, y: inst.y - arrowLen + headLen }
+            ], false);
+            drawHpglPolyline([
+                { x: inst.x - headLen * 0.5, y: inst.y + arrowLen - headLen },
+                { x: inst.x, y: inst.y + arrowLen },
+                { x: inst.x + headLen * 0.5, y: inst.y + arrowLen - headLen }
+            ], false);
+
+            // 4. Паспорт детали векторным шрифтом
+            const labelLines = [];
+            if (tpl.product) labelLines.push(tpl.product);
+            if (tpl.sizes) labelLines.push(tpl.sizes);
+            labelLines.push(tpl.name + (inst.isMirrored ? ' (ПАРНАЯ)' : ''));
+            if (tpl.material) labelLines.push(tpl.material);
+            labelLines.push(`КОЛ-ВО ${tpl.count || 1}`);
+
+            const lineStepPx = 14;
+            const startTextY = inst.y - ((labelLines.length - 1) * lineStepPx) / 2;
+            labelLines.forEach((lineText, idx) => {
+                drawHpglVectorText(lineText, inst.x, startTextY + idx * lineStepPx, 3.5);
+            });
+            commands.push('SP1;');
+        });
+
+        commands.push('SP0;');
+        commands.push('PU0,0;');
+        commands.push('IN;');
+
+        const pltContent = commands.join('\n');
+        const blob = new Blob([pltContent], { type: 'application/octet-stream' });
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const fileName = `AlkaCAD_Layout_${dateStr}.plt`;
+
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(link.href);
+
+        currentStatusLog = `Раскладка сохранена для плоттера в файл "${fileName}"!`;
+        draw();
+        return;
+    }
+
+}
+function handleLayoutSaveDropdown(action) {
+    const sel = document.getElementById('layout-save-action-select');
+    if (sel) sel.value = '';
+
+    if (!action) return;
+    if (action === 'memory') {
+        const memOverlay = document.getElementById('memory-modal-overlay');
+        if (memOverlay) {
+            if (typeof renderSaprSlotsUI === 'function') renderSaprSlotsUI();
+            memOverlay.style.display = 'flex';
+        }
+        return;
+    }
+    if (action === 'pdf') {
+        openPdfExportModal();
+        return;
+    }
+    if (action === 'svg' || action === 'png' || action === 'plt') {
+        exportLayout(action);
     }
 }
 
@@ -974,15 +1247,19 @@ function executePdfGridExport() {
                 tempCtx.lineWidth = 0.7;
                 tempCtx.stroke();
 
-                tempCtx.beginPath();
-                let polyWithAllowance = calculatePolygonAllowance(drawPoints, tpl.seamAllowance);
+                                tempCtx.beginPath();
+                const pdfFoldEdge = typeof getTransformedFoldEdge === 'function'
+                    ? getTransformedFoldEdge(tpl, inst, localCenter, rad)
+                    : null;
+                let polyWithAllowance = calculatePolygonAllowance(drawPoints, tpl.seamAllowance, pdfFoldEdge);
                 let clockSum = 0;
                 for (let i = 0; i < drawPoints.length; i++) {
                     let p1 = drawPoints[i];
                     let p2 = drawPoints[(i + 1) % drawPoints.length];
                     clockSum += (p2.x - p1.x) * (p2.y + p1.y);
                 }
-                if (clockSum > 0) polyWithAllowance = calculatePolygonAllowance(drawPoints.slice().reverse(), tpl.seamAllowance);
+                if (clockSum > 0) polyWithAllowance = calculatePolygonAllowance(drawPoints.slice().reverse(), tpl.seamAllowance, pdfFoldEdge);
+
 
                 polyWithAllowance.forEach((pt, idx) => {
                     if (idx === 0) tempCtx.moveTo(pt.x, pt.y); else tempCtx.lineTo(pt.x, pt.y);
@@ -1006,6 +1283,26 @@ function executePdfGridExport() {
                 tempCtx.lineWidth = 0,8;
                 tempCtx.stroke();
                 tempCtx.restore();
+                if (tpl.notches && tpl.notches.length > 0) {
+                    const stemLen = 0.8 * PIXELS_PER_CM;
+                    const capHalf = 0.35 * PIXELS_PER_CM;
+                    tempCtx.strokeStyle = '#222222';
+                    tempCtx.lineWidth = 0.8;
+                    tpl.notches.forEach(n => {
+                        const baseAbs = getAbsolutePoints([{ x: n.x, y: n.y }])[0];
+                        const tipAbs = getAbsolutePoints([{ x: n.x + n.nx * stemLen, y: n.y + n.ny * stemLen }])[0];
+                        const dx = tipAbs.x - baseAbs.x, dy = tipAbs.y - baseAbs.y;
+                        const len = Math.hypot(dx, dy) || 1;
+                        const ux = dx / len, uy = dy / len;
+                        tempCtx.beginPath();
+                        tempCtx.moveTo(baseAbs.x, baseAbs.y);
+                        tempCtx.lineTo(tipAbs.x, tipAbs.y);
+                        tempCtx.moveTo(tipAbs.x - (-uy) * capHalf, tipAbs.y - ux * capHalf);
+                        tempCtx.lineTo(tipAbs.x + (-uy) * capHalf, tipAbs.y + ux * capHalf);
+                        tempCtx.stroke();
+                    });
+                }
+
 
                                if (tpl.darts && tpl.darts.length > 0) {
                     tpl.darts.forEach(dartItem => {
@@ -1126,8 +1423,22 @@ function executePdfGridExport() {
 }
 
 // --- 3. МЕНЕДЖЕР ПАМЯТИ LOCALSTORAGE И JSON ЭКСПОРТ/ИМПОРТ ---
-
 let saprSlotsConfig = [];
+let activeSaprSlotId = null;
+
+function quickSaveToActiveSaprSlot() {
+    if (activeSaprSlotId !== null && saprSlotsConfig.some(s => s.id === activeSaprSlotId)) {
+        saveToSaprSlot(activeSaprSlotId, true);
+    } else {
+        const memOverlay = document.getElementById('memory-modal-overlay');
+        if (memOverlay) {
+            renderSaprSlotsUI();
+            memOverlay.style.display = 'flex';
+        }
+        currentStatusLog = "Проект не привязан к ячейке памяти — выберите слот для сохранения.";
+        if (typeof draw === 'function') draw();
+    }
+}
 
 function initSaprSlotsSystem() {
     const savedConfig = localStorage.getItem('alka_sapr_slots_config');
@@ -1149,25 +1460,61 @@ function renderSaprSlotsUI() {
     if (!container) return;
     container.innerHTML = '';
     saprSlotsConfig.forEach(slot => {
-        const hasData = localStorage.getItem(`alka_sapr_slot_${slot.id}`) !== null;
+        const rawData = localStorage.getItem(`alka_sapr_slot_${slot.id}`);
+        const hasData = rawData !== null;
+        let parsedSlot = null;
+        if (rawData) {
+            try { parsedSlot = JSON.parse(rawData); } catch (e) {}
+        }
+
+        let thumbSrc = parsedSlot && parsedSlot.previewThumb ? parsedSlot.previewThumb : "";
+        if (!thumbSrc && parsedSlot) {
+            thumbSrc = buildFallbackThumbFromSavedData(parsedSlot);
+        }
+
+        const isCurrentActive = (typeof activeSaprSlotId !== 'undefined' && activeSaprSlotId === slot.id);
+        const ptsCount = parsedSlot && parsedSlot.points ? parsedSlot.points.length : 0;
+        const tplsCount = parsedSlot && parsedSlot.patternTemplates ? parsedSlot.patternTemplates.length : 0;
+
         const div = document.createElement('div');
-        div.style.cssText = "display: flex; align-items: center; justify-content: space-between; background: #f5f5f5; padding: 8px 10px; border-radius: 4px; border-left: 4px solid " + (hasData ? "#555" : "#ccc") + ";";
+        div.style.cssText = `display: flex; align-items: center; justify-content: space-between; gap: 12px; background: ${isCurrentActive ? 'rgba(255, 232, 240, 0.95)' : 'rgba(255, 255, 255, 0.85)'}; padding: 10px 12px; border-radius: 14px; border: ${isCurrentActive ? '1.5px solid #d81b60' : '1px solid rgba(233, 106, 150, 0.35)'}; box-shadow: 0 4px 12px rgba(186, 85, 122, 0.08);`;
+
+        const thumbHtml = thumbSrc
+            ? `<div style="width: 108px; height: 74px; min-width: 108px; border-radius: 10px; background: #fff; border: 1px solid rgba(233,106,150,0.4); display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 4px; box-sizing: border-box;">
+                   <img src="${thumbSrc}" style="max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block;">
+               </div>`
+            : `<div style="width: 108px; height: 74px; min-width: 108px; border-radius: 10px; background: #fff5f8; border: 1px dashed rgba(233,106,150,0.4); display: flex; align-items: center; justify-content: center; font-size: 11px; color: #b57b90;">
+                   ${hasData ? 'Без превью' : 'Пусто'}
+               </div>`;
+
+        const metaText = hasData
+            ? `Узлов: <b>${ptsCount}</b> • Лекал: <b>${tplsCount}</b>${isCurrentActive ? ' • <span style="color:#d81b60; font-weight:bold;">Активная ★</span>' : ''}`
+            : 'Свободный слот';
 
         div.innerHTML = `
-            <div style="flex: 1; margin-right: 10px;" id="slot-title-container-${slot.id}">
-                <span style="font-weight: bold; font-size: 13px; color: #333; cursor: text; border-bottom: 1px dashed #666;" title="Кликните, чтобы редактировать название" onclick="makeSlotNameEditable(${slot.id}, '${slot.name.replace(/'/g, "\\'")}')">
-                    ${slot.name} ${hasData ? "📦" : ""}
-                </span>
+            <div style="display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0;">
+                ${thumbHtml}
+                <div style="flex: 1; min-width: 0;" id="slot-title-container-${slot.id}">
+                    <span style="font-weight: bold; font-size: 14px; color: #5c1632; cursor: text; border-bottom: 1px dashed #ad1457;" title="Кликните, чтобы переименовать" onclick="makeSlotNameEditable(${slot.id}, '${slot.name.replace(/'/g, "\\'")}')">
+                        ${slot.name}
+                    </span>
+                    <div style="font-size: 11.5px; color: #7a4b5c; margin-top: 5px;">
+                        ${metaText}
+                    </div>
+                </div>
             </div>
-            <div style="display: flex; gap: 4px; align-items: center;">
-                <button style="padding: 5px 8px; font-size: 12px;" onclick="saveToSaprSlot(${slot.id})">Сохранить</button>
-                <button style="padding: 5px 8px; font-size: 12px; ${!hasData ? 'opacity: 0.4; cursor: not-allowed;' : ''}" ${!hasData ? 'disabled' : ''} onclick="loadFromSaprSlot(${slot.id})">Открыть</button>
-                <button style="padding: 5px 8px; font-size: 12px; background: #883333 !important; border-color: transparent !important;" title="Полностью удалить ячейку" onclick="deleteSaprSlot(${slot.id})">Удалить 🗑</button>
+            <div style="display: flex; flex-direction: column; gap: 5px; flex-shrink: 0;">
+                <div style="display: flex; gap: 5px;">
+                    <button style="padding: 6px 10px; font-size: 11.5px;" onclick="saveToSaprSlot(${slot.id})">Сохранить</button>
+                    <button style="padding: 6px 10px; font-size: 11.5px; ${!hasData ? 'opacity: 0.4; cursor: not-allowed;' : ''}" ${!hasData ? 'disabled' : ''} onclick="loadFromSaprSlot(${slot.id})">Открыть</button>
+                </div>
+                <button style="padding: 4px 8px; font-size: 11px; background: #883333 !important; border-color: transparent !important;" title="Полностью удалить ячейку" onclick="deleteSaprSlot(${slot.id})">Удалить ячейку 🗑</button>
             </div>
         `;
         container.appendChild(div);
     });
 }
+
 
 function deleteSaprSlot(id) {
     const slot = saprSlotsConfig.find(s => s.id === id);
@@ -1176,6 +1523,7 @@ function deleteSaprSlot(id) {
     localStorage.removeItem(`alka_sapr_slot_${id}`);
     saprSlotsConfig = saprSlotsConfig.filter(s => s.id !== id);
     localStorage.setItem('alka_sapr_slots_config', JSON.stringify(saprSlotsConfig));
+    if (activeSaprSlotId === id) activeSaprSlotId = null;
 
     currentStatusLog = `Ячейка "${slotName}" успешно удалена.`;
     renderSaprSlotsUI();
@@ -1228,19 +1576,111 @@ function addNewSaprSlot() {
     renderSaprSlotsUI();
 }
 
-function saveToSaprSlot(slotId) {
+function generateCompactSlotThumbnail() {
+    let fullDataUrl = null;
+    if (typeof capture3dMannequinSnapshotDataUrl === "function" && typeof garmentPieces3D !== "undefined" && garmentPieces3D.length > 0) {
+        fullDataUrl = capture3dMannequinSnapshotDataUrl();
+    }
+    if (!fullDataUrl && typeof captureInstancesSnapshotDataUrl === "function" && patternInstances && patternInstances.length > 0) {
+        fullDataUrl = captureInstancesSnapshotDataUrl(patternInstances, false);
+    }
+    if (!fullDataUrl && typeof captureDesignSnapshotDataUrl === "function" && points && points.length > 0) {
+        fullDataUrl = captureDesignSnapshotDataUrl();
+    }
+    return fullDataUrl || "";
+}
+
+function generateCompactSlotThumbnail() {
+    let fullDataUrl = null;
+    if (typeof capture3dMannequinSnapshotDataUrl === "function" && typeof garmentPieces3D !== "undefined" && garmentPieces3D.length > 0) {
+        fullDataUrl = capture3dMannequinSnapshotDataUrl();
+    }
+    if (!fullDataUrl && typeof captureInstancesSnapshotDataUrl === "function" && patternInstances && patternInstances.length > 0) {
+        fullDataUrl = captureInstancesSnapshotDataUrl(patternInstances, false);
+    }
+    if (!fullDataUrl && typeof captureDesignSnapshotDataUrl === "function" && points && points.length > 0) {
+        fullDataUrl = captureDesignSnapshotDataUrl();
+    }
+    return fullDataUrl || "";
+}
+
+// Строит миниатюру даже для старых ячеек памяти, сохранённых до добавления фотокарточек
+function buildFallbackThumbFromSavedData(data) {
+    if (!data) return "";
+    const pts = data.points || [];
+    const crvs = data.curves || [];
+    if (pts.length === 0) return "";
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    pts.forEach(p => {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+    });
+    if (!isFinite(minX)) return "";
+
+    const pad = 20;
+    const rawW = Math.max(120, (maxX - minX) + pad * 2);
+    const rawH = Math.max(90, (maxY - minY) + pad * 2);
+    const scale = Math.min(1, 260 / Math.max(rawW, rawH));
+
+    const c = document.createElement('canvas');
+    c.width = Math.round(rawW * scale);
+    c.height = Math.round(rawH * scale);
+    const g = c.getContext('2d');
+    g.scale(scale, scale);
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, rawW, rawH);
+    g.translate(-minX + pad, -minY + pad);
+
+    pts.forEach(pt => {
+        if (!pt.connect || !pt.parentName) return;
+        const parent = pts.find(p => p.name === pt.parentName);
+        if (!parent) return;
+        g.beginPath(); g.strokeStyle = '#333'; g.lineWidth = 2.2;
+        g.moveTo(parent.x, parent.y); g.lineTo(pt.x, pt.y); g.stroke();
+    });
+    crvs.forEach(cv => {
+        const pS = pts.find(p => p.name === cv.start);
+        const pE = pts.find(p => p.name === cv.end);
+        if (!pS || !pE) return;
+        g.beginPath(); g.strokeStyle = '#333'; g.lineWidth = 2.2;
+        if (cv.type === 'bezier') {
+            g.moveTo(pS.x, pS.y); g.bezierCurveTo(cv.cpX, cv.cpY, cv.cp2X, cv.cp2Y, pE.x, pE.y);
+        } else {
+            g.moveTo(pS.x, pS.y); g.lineTo(pE.x, pE.y);
+        }
+        g.stroke();
+    });
+    pts.forEach(pt => {
+        g.beginPath(); g.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
+        g.fillStyle = '#d81b60'; g.fill();
+    });
+    return c.toDataURL('image/jpeg', 0.72);
+}
+
+function saveToSaprSlot(slotId, isQuickSave = false) {
     try {
         const slot = saprSlotsConfig.find(s => s.id === slotId);
         const slotName = slot ? slot.name : `Ячейка №${slotId}`;
+        activeSaprSlotId = slotId;
+        const previewThumb = generateCompactSlotThumbnail();
 
         const saprProjectData = {
+            previewThumb: previewThumb,
             points: points,
+
             curves: curves,
             circles: circles,
             patternInstances: patternInstances,
             layoutInstances: layoutInstances,
             patternTemplates: patternTemplates,
+                      garmentSeams3D: typeof garmentSeams3D !== 'undefined' ? garmentSeams3D : [],
+          mannequinParams: (typeof fittingMannequin !== 'undefined' && fittingMannequin) ? fittingMannequin.params : null,
+
             tracingParams: {
+                
                 key: tracingActiveKey,
                 scale: tracingScale,
                 angle: tracingAngleDeg,
@@ -1250,10 +1690,12 @@ function saveToSaprSlot(slotId) {
                 isLocked: window.tracingIsLocked
             }
         };
-        localStorage.setItem(`alka_sapr_slot_${slotId}`, JSON.stringify(saprProjectData));
-        currentStatusLog = `Успех: Чертеж успешно запечен в "${slotName}"!`;
+                localStorage.setItem(`alka_sapr_slot_${slotId}`, JSON.stringify(saprProjectData));
+        currentStatusLog = isQuickSave
+            ? `Ctrl+S: прогресс обновлён в "${slotName}"!`
+            : `Успех: Чертеж успешно запечен в "${slotName}"!`;
     } catch (err) {
-        currentStatusLog = "Ошибка сохранения: Память переполнена.";
+        currentStatusLog = "Ошибка сохранения";
     }
     document.getElementById('memory-modal-overlay').style.display = 'none';
     renderSaprSlotsUI();
@@ -1269,13 +1711,30 @@ function loadFromSaprSlot(slotId) {
         draw();
         return;
     }
+    activeSaprSlotId = slotId;
     const data = JSON.parse(rawData);
+
     points = data.points || [];
     curves = data.curves || [];
     circles = data.circles || [];
     patternInstances = data.patternInstances || [];
     layoutInstances = data.layoutInstances || [];
     patternTemplates = data.patternTemplates || [];
+  if (typeof garmentSeams3D !== 'undefined') {
+      garmentSeams3D = data.garmentSeams3D || [];
+      if (typeof active3dSeamIndex !== 'undefined') active3dSeamIndex = garmentSeams3D.length > 0 ? 0 : -1;
+      if (typeof pending3dSewingEdgeA !== 'undefined') pending3dSewingEdgeA = null;
+      if (typeof update3dSeamsUI === 'function') update3dSeamsUI();
+      if (typeof rebuild3dSewingVisualLines === 'function') rebuild3dSewingVisualLines();
+  }
+  if (data.mannequinParams) {
+      const mp = data.mannequinParams;
+      if (document.getElementById('mannequin-chest') && mp.chest) document.getElementById('mannequin-chest').value = mp.chest;
+      if (document.getElementById('mannequin-waist') && mp.waist) document.getElementById('mannequin-waist').value = mp.waist;
+      if (document.getElementById('mannequin-hips') && mp.hips) document.getElementById('mannequin-hips').value = mp.hips;
+      if (document.getElementById('mannequin-height') && mp.height) document.getElementById('mannequin-height').value = mp.height;
+      if (typeof updateMannequinDimensions === 'function') updateMannequinDimensions();
+  }
 
     if (data.tracingParams) {
         tracingActiveKey = data.tracingParams.key || "none";
@@ -1364,7 +1823,14 @@ function executeJsonFileExport() {
                     isLocked: window.tracingIsLocked
                 }
             } : null,
-            patterns: savePatterns ? { patternTemplates: patternTemplates, patternInstances: patternInstances } : null,
+                      patterns: savePatterns ? {
+              patternTemplates: patternTemplates,
+              patternInstances: patternInstances,
+              garmentSeams3D: typeof garmentSeams3D !== 'undefined' ? garmentSeams3D : [],
+              mannequinParams: (typeof fittingMannequin !== 'undefined' && fittingMannequin) ? fittingMannequin.params : null
+          } : null,
+
+
             layout: saveLayout ? {
                 layoutInstances: layoutInstances,
                 layoutSheetWidth: layoutSheetWidth,
@@ -1473,11 +1939,40 @@ function executeJsonFileImport(input) {
                 fixedParentPoint = points.length > 0 ? points[points.length - 1] : null;
                 loadedSheets.push("Чертеж");
             }
-            if (payload.patterns) {
-                patternTemplates = payload.patterns.patternTemplates || [];
-                patternInstances = payload.patterns.patternInstances || [];
-                loadedSheets.push("Лекала");
+                     if (payload.patterns) {
+              patternTemplates = payload.patterns.patternTemplates || [];
+              patternInstances = payload.patterns.patternInstances || [];
+              if (typeof garmentSeams3D !== 'undefined') {
+                  garmentSeams3D = payload.patterns.garmentSeams3D || [];
+                  if (typeof active3dSeamIndex !== 'undefined') active3dSeamIndex = garmentSeams3D.length > 0 ? 0 : -1;
+                  if (typeof pending3dSewingEdgeA !== 'undefined') pending3dSewingEdgeA = null;
+                  if (typeof update3dSeamsUI === 'function') update3dSeamsUI();
+                  if (typeof rebuild3dSewingVisualLines === 'function') rebuild3dSewingVisualLines();
+              }
+                          if (typeof clearAll3dGarmentPieces === 'function') {
+                clearAll3dGarmentPieces();
             }
+            if (typeof refreshFittingPatternSelect === 'function') {
+                refreshFittingPatternSelect();
+            }
+            if (payload.patterns.mannequinParams) {
+                const mp = payload.patterns.mannequinParams;
+                if (typeof ALL_MEASURE_KEYS !== 'undefined') {
+                    ALL_MEASURE_KEYS.forEach(k => {
+                        const inp = document.getElementById('m-val-' + k);
+                        if (inp && typeof mp[k] === 'number') inp.value = mp[k];
+                    });
+                }
+                if (document.getElementById('mannequin-chest') && mp.Sg3) document.getElementById('mannequin-chest').value = mp.Sg3;
+                if (document.getElementById('mannequin-waist') && mp.St) document.getElementById('mannequin-waist').value = mp.St;
+                if (document.getElementById('mannequin-hips') && mp.Sb) document.getElementById('mannequin-hips').value = mp.Sb;
+                if (document.getElementById('mannequin-height') && mp.R) document.getElementById('mannequin-height').value = mp.R;
+                if (typeof updateMannequinDimensions === 'function') updateMannequinDimensions();
+            }
+
+              loadedSheets.push("Лекала");
+          }
+
             if (payload.layout) {
                 layoutInstances = payload.layout.layoutInstances || [];
                 layoutSheetWidth = payload.layout.layoutSheetWidth || 150;

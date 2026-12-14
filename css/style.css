@@ -107,6 +107,13 @@ body {
   font-weight: bold;
 }
 
+#design-toolbar,
+#pattern-toolbar,
+#layout-toolbar {
+  width: auto !important;
+  flex: 1;
+}
+
 #main-app-logo {
   height: 34px;
   width: auto;
@@ -130,7 +137,234 @@ button:hover { background-color: #777; }
   box-shadow: inset 0 2px 4px rgba(0,0,0,0.15);
 }
 
-#canvas-container { flex: 1; position: relative; background-color: #fafafa; overflow: hidden; cursor: default; }
+#workspace-split-wrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+#canvas-container {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  background-color: #fafafa;
+  overflow: hidden;
+  cursor: default;
+}
+
+#fitting-3d-container {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  border-left: 2px solid rgba(233, 106, 150, 0.45);
+  background: radial-gradient(circle at 50% 35%, #fff7fa 0%, #f3e5ec 100%);
+  overflow: hidden;
+}
+
+#fitting-3d-viewport {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+#fitting-3d-viewport:active {
+  cursor: grabbing;
+}
+
+#fitting-3d-hud {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 255px;
+  background: var(--pink-glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--pink-border);
+  border-radius: 16px;
+  box-shadow: var(--glass-shadow);
+  z-index: 20;
+  color: var(--pink-text-dark);
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.fitting-3d-hud-header {
+  background: var(--pink-glass-header);
+  color: #ffffff;
+  font-weight: bold;
+  padding: 8px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.fitting-3d-hud-header button {
+  background: rgba(255, 255, 255, 0.25);
+  border: none;
+  color: #fff;
+  border-radius: 6px;
+  padding: 2px 7px;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.fitting-3d-controls {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fitting-3d-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fitting-3d-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--pink-accent);
+  cursor: pointer;
+}
+
+.fitting-3d-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.fitting-3d-actions button {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: bold;
+  border-radius: 9px;
+  border: 1px solid rgba(233, 106, 150, 0.4);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--pink-text-dark);
+  cursor: pointer;
+}
+
+.fitting-3d-actions button:hover,
+.fitting-3d-actions button.active {
+  background: var(--pink-glass-header);
+  color: #ffffff;
+}
+
+.fitting-3d-hint {
+  font-size: 10.5px;
+  color: var(--pink-text-muted);
+  text-align: center;
+  padding-top: 2px;
+  border-top: 1px dashed rgba(233, 106, 150, 0.35);
+}
+
+.fitting-3d-section {
+  border-top: 1px solid rgba(233, 106, 150, 0.35);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fitting-3d-section-title {
+  font-weight: bold;
+  font-size: 11.5px;
+  color: #880e4f;
+}
+
+#fitting-pattern-select {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(233, 106, 150, 0.45);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--pink-text-dark);
+  font-size: 11.5px;
+  font-weight: bold;
+}
+
+.fitting-3d-arrange-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.fitting-3d-arrange-grid button {
+  padding: 5px 6px;
+  font-size: 11px;
+  font-weight: bold;
+  border-radius: 8px;
+  border: 1px solid rgba(233, 106, 150, 0.4);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--pink-text-dark);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.fitting-3d-arrange-grid button:hover {
+  background: var(--pink-glass-header);
+  color: #ffffff;
+}
+.mannequin-measures-details {
+  border: 1px solid rgba(233, 106, 150, 0.35);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.65);
+  padding: 5px 7px;
+}
+
+.mannequin-measures-details summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: bold;
+  color: #880e4f;
+  user-select: none;
+  outline: none;
+}
+
+.mannequin-measures-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px 6px;
+  margin-top: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mannequin-measures-grid label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: bold;
+  color: #4a2c38;
+  background: rgba(255, 255, 255, 0.85);
+  padding: 2px 5px;
+  border-radius: 6px;
+  border: 1px solid rgba(233, 106, 150, 0.25);
+}
+
+.mannequin-measures-grid input {
+  width: 48px;
+  padding: 2px 4px;
+  border: 1px solid rgba(233, 106, 150, 0.4);
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: bold;
+  color: #5c1632;
+  text-align: right;
+  background: #fff;
+}
+
+
+
 canvas { display: block; width: 100%; height: 100%; }
 
 /* HUD-панель (верхний правый угол) — фиксированная ширина, растёт только по высоте */
@@ -152,13 +386,17 @@ canvas { display: block; width: 100%; height: 100%; }
 }
 
 #hud-panel button, #hud-panel input, #hud-panel select, #hud-panel a { pointer-events: auto; }
-#hud-panel .btn-help {
+#hud-panel .btn-help,
+#nesting-metrics .btn-help {
   background: var(--pink-glass-header) !important;
   border: 1px solid rgba(255,255,255,0.6) !important;
   color: white !important;
   border-radius: 10px;
   box-shadow: 0 4px 10px rgba(233, 106, 150, 0.25);
+  cursor: pointer;
+  font-weight: bold;
 }
+
 
 .txt-red { color: #d81b60; font-weight: bold; }
 .txt-green { color: #8e24aa; font-weight: bold; }
@@ -491,6 +729,23 @@ canvas { display: block; width: 100%; height: 100%; }
   overflow-x: hidden !important;
   box-sizing: border-box;
 }
+/* Широкое окно ячеек памяти с фотокарточками проектов */
+#memory-modal-overlay .modal-window {
+  width: 560px !important;
+  max-width: 94vw !important;
+  max-height: 84vh !important;
+  box-sizing: border-box;
+}
+
+#sapr-slots-container {
+  max-height: 58vh;
+  overflow-y: auto;
+  padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 
 /* Делаем три верхних поля (Ширина, Длина, Комплектов) гибкими, чтобы они не распирали окно */
 #layout-params-overlay .modal-window > div:first-of-type {

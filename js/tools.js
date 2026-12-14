@@ -210,15 +210,25 @@ function closeSplitModal(isConfirm) {
         const finalX = p1.x + dx * ratio;
         const finalY = p1.y + dy * ratio;
         const shouldConnect = !window.ctrlPressed;
-        const newNode = { x: finalX, y: finalY, name: nameInput, connect: shouldConnect, parentName: p1.name };
-        points.push(newNode);
-        p2.parentName = nameInput;
-        p2.connect = true;
-        if (typeof curves !== 'undefined') {
-            curves = curves.filter(c => !((c.start === p1.name && c.end === p2.name) || (c.start === p2.name && c.end === p1.name)));
-            curves.push({ type: 'line', start: p1.name, end: nameInput });
-            curves.push({ type: 'line', start: nameInput, end: p2.name });
-        }
+              const isDirectChild = (p2.parentName === p1.name && p2.connect);
+      const newNode = {
+          x: finalX,
+          y: finalY,
+          name: nameInput,
+          connect: isDirectChild ? shouldConnect : false,
+          parentName: isDirectChild ? p1.name : null
+      };
+      points.push(newNode);
+      if (isDirectChild) {
+          p2.parentName = nameInput;
+          p2.connect = true;
+      }
+      if (typeof curves !== 'undefined') {
+          curves = curves.filter(c => !((c.start === p1.name && c.end === p2.name) || (c.start === p2.name && c.end === p1.name)));
+          curves.push({ type: 'line', start: p1.name, end: nameInput });
+          curves.push({ type: 'line', start: nameInput, end: p2.name });
+      }
+
         if (window.shiftPressed) fixedParentPoint = newNode;
         else fixedParentPoint = p2;
         currentStatusLog = `Точка ${nameInput} врезана ровно на ${distValue} см от ${p1.name}!`;
@@ -629,35 +639,254 @@ function toggleSelectLinesMode() {
         selectedDesignLines = [];
         if (btn) btn.classList.add('btn-purple-active');
         currentStatusLog = "Режим выделения активен: кликайте мышкой прямо по линиям или кривым чертежа.";
-    } else {
+        } else {
         if (btn) btn.classList.remove('btn-toggle-active', 'btn-purple-active');
         selectedDesignLines = [];
         moveSubpathActive = false;
         isDraggingSubpath = false;
+        subpathPivotMode = false;
+        subpathPivotNodeName = null;
+        subpathRotationAngleDeg = 0;
         const moveBtn = document.getElementById('btn-move-subpath');
         if (moveBtn) moveBtn.classList.remove('btn-toggle-active');
         const subpathWin = document.getElementById('selection-control-window');
         if (subpathWin) subpathWin.style.display = 'none';
         currentStatusLog = "Режим выделения отключен.";
     }
+
     draw();
 }
 
+let isMarqueeSelecting = false;
+let marqueeStartWorld = { x: 0, y: 0 };
+let marqueeCurrentWorld = { x: 0, y: 0 };
+let subpathClickCandidate = null;
+let subpathDragMoved = false;
+
+// Переменные инструмента «Отвод» и вращения выделенного участка
+let subpathPivotMode = false;       // Ожидание/активность режима отвода вокруг выбранной точки
+let subpathPivotNodeName = null;    // Имя опорной точки отвода (null = вращение вокруг центра)
+let subpathRotationAngleDeg = 0;    // Текущий угол поворота на ползунке
+let isRotatingSubpath = false;      // Идёт ли вращение мышью вокруг точки отвода
+let subpathRotateLastAngle = 0;
+
+function ensureSubpathRotationControls() {
+    const win = document.getElementById('selection-control-window');
+    if (!win) return;
+
+    let block = document.getElementById('subpath-rotation-controls');
+    if (!block) {
+        block = document.createElement('div');
+        block.id = 'subpath-rotation-controls';
+        block.style.cssText = 'display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(233, 106, 150, 0.25);';
+        block.innerHTML = `
+            <div style="display: flex; gap: 6px; align-items: center;">
+                <button type="button" id="btn-subpath-pivot" onclick="toggleSubpathPivotMode()" style="flex: 1; font-size: 11px; padding: 5px 8px;">Отвод</button>
+                <span id="lbl-subpath-pivot-node" style="font-size: 10.5px; color: #880e4f; font-weight: bold;">Центр</span>
+            </div>
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 11px; color: #4a2c38;">
+                    <span>Вращение (°):</span>
+                    <div style="display: flex; align-items: center; gap: 4px;">
+                        <input type="number" id="inp-subpath-rot-angle" min="-360" max="360" step="0.5" value="0" onchange="updateSubpathRotationFromSlider(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); updateSubpathRotationFromSlider(this.value);}" style="width: 56px; padding: 2px 4px; text-align: center; font-size: 11px; font-weight: bold;">
+                        <button type="button" onclick="resetSubpathRotation()" style="font-size: 10px; padding: 2px 6px;">0°</button>
+                    </div>
+                </div>
+                <input type="range" id="subpath-rotation-slider" min="-180" max="180" value="0" step="1" oninput="updateSubpathRotationFromSlider(this.value)" style="width: 100%; accent-color: #d81b60;">
+            </div>
+
+        `;
+        win.appendChild(block);
+    }
+
+    const btn = document.getElementById('btn-subpath-pivot');
+    const lblNode = document.getElementById('lbl-subpath-pivot-node');
+    if (btn) {
+        if (subpathPivotMode) btn.classList.add('btn-toggle-active');
+        else btn.classList.remove('btn-toggle-active');
+    }
+    if (lblNode) {
+        lblNode.textContent = subpathPivotNodeName ? `Ось: ${subpathPivotNodeName}` : 'Ось: Центр';
+    }
+}
+
+function toggleSubpathPivotMode() {
+    subpathPivotMode = !subpathPivotMode;
+    if (!subpathPivotMode) {
+        subpathPivotNodeName = null;
+        currentStatusLog = "Режим «Отвод» выключен: вращение выполняется вокруг центра выделения.";
+    } else {
+        subpathPivotNodeName = null;
+        currentStatusLog = "Режим «Отвод» активен: кликните по опорной точке среди выделенных элементов.";
+    }
+    ensureSubpathRotationControls();
+    draw();
+}
+
+function rotateSelectedSubpathByDelta(deltaDeg) {
+    if (!deltaDeg || Math.abs(deltaDeg) < 1e-5) return;
+    const targetPoints = getUniquePointsInSelection();
+    if (!targetPoints || targetPoints.length === 0) return;
+
+    let pivotX = 0, pivotY = 0;
+    const pivotPt = subpathPivotNodeName ? points.find(p => p.name === subpathPivotNodeName) : null;
+    if (pivotPt) {
+        pivotX = pivotPt.x;
+        pivotY = pivotPt.y;
+    } else {
+        targetPoints.forEach(p => { pivotX += p.x; pivotY += p.y; });
+        pivotX /= targetPoints.length;
+        pivotY /= targetPoints.length;
+    }
+
+    const rad = (deltaDeg * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+
+    applyTransformToSelection(
+        (x, y) => {
+            const dx = x - pivotX;
+            const dy = y - pivotY;
+            return {
+                x: pivotX + (dx * cosA - dy * sinA),
+                y: pivotY + (dx * sinA + dy * cosA)
+            };
+        },
+        1.0,
+        false
+    );
+}
+
+function updateSubpathRotationFromSlider(val) {
+    const targetPoints = getUniquePointsInSelection();
+    if (!targetPoints || targetPoints.length === 0) {
+        currentStatusLog = "Сначала выделите участок чертежа для вращения!";
+        draw();
+        return;
+    }
+    const newAngle = parseFloat(val) || 0;
+    const delta = newAngle - subpathRotationAngleDeg;
+    subpathRotationAngleDeg = newAngle;
+
+    const slider = document.getElementById('subpath-rotation-slider');
+    const inp = document.getElementById('inp-subpath-rot-angle');
+    if (slider) slider.value = Math.max(-180, Math.min(180, newAngle));
+    if (inp) inp.value = newAngle;
+
+    rotateSelectedSubpathByDelta(delta);
+    draw();
+}
+
+
+function resetSubpathRotation() {
+    const slider = document.getElementById('subpath-rotation-slider');
+    if (slider) slider.value = 0;
+    updateSubpathRotationFromSlider(0);
+}
+
+
 function getUniquePointsInSelection() {
-    let pointNames = new Set();
+    const pointNames = new Set();
     if (typeof selectedDesignLines !== 'undefined' && selectedDesignLines.length > 0) {
         selectedDesignLines.forEach(l => {
-            pointNames.add(l.start);
-            pointNames.add(l.end);
+            if (l.start) pointNames.add(l.start);
+            if (l.end) pointNames.add(l.end);
         });
     }
     return points.filter(p => pointNames.has(p.name));
 }
 
+function getSelectedCurvesList() {
+    if (!selectedDesignLines || selectedDesignLines.length === 0) return new Array();
+    const matched = new Array();
+    curves.forEach(c => {
+        const isSel = selectedDesignLines.some(l =>
+            !l.isCircle && ((l.start === c.start && l.end === c.end) || (l.start === c.end && l.end === c.start))
+        );
+        if (isSel) matched.push(c);
+    });
+    return matched;
+}
+
+// Единое аффинное преобразование для всех выделенных точек, усиков Безье, дуг и контуров-шаблонов
+function applyTransformToSelection(mapPtFn, scaleMag = 1.0, flipOrientation = false) {
+    const targetPoints = getUniquePointsInSelection();
+    if (targetPoints.length === 0) return;
+
+    const targetNames = new Set(targetPoints.map(p => p.name));
+
+    // 1. Преобразуем все узлы выделения
+    targetPoints.forEach(p => {
+        const res = mapPtFn(p.x, p.y);
+        p.x = res.x;
+        p.y = res.y;
+    });
+
+    // 2. Преобразуем кривые (усики Безье, дуги, контуры-шаблоны)
+    curves.forEach(c => {
+        const startIn = targetNames.has(c.start);
+        const endIn = targetNames.has(c.end);
+        const bothIn = startIn && endIn;
+        const isCurveSelected = selectedDesignLines.some(l =>
+            !l.isCircle && ((l.start === c.start && l.end === c.end) || (l.start === c.end && l.end === c.start))
+        );
+
+        if (!bothIn && !isCurveSelected) {
+            // Если сдвинулся только один конец кривой — пересчитываем cpX/cpY дуги от новых концов
+            if ((startIn || endIn) && c.type === 'arc') {
+                const pS = points.find(p => p.name === c.start);
+                const pE = points.find(p => p.name === c.end);
+                if (pS && pE) {
+                    c.cpX = (pS.x + pE.x) * 0.5;
+                    c.cpY = (pS.y + pE.y) * 0.5 - (c.fishDeflection * PIXELS_PER_CM / 5);
+                }
+            }
+            return;
+        }
+
+        if (c.type === 'bezier') {
+            if (typeof c.cpX === 'number' && typeof c.cpY === 'number') {
+                const cp1 = mapPtFn(c.cpX, c.cpY);
+                c.cpX = cp1.x;
+                c.cpY = cp1.y;
+            }
+            if (typeof c.cp2X === 'number' && typeof c.cp2Y === 'number') {
+                const cp2 = mapPtFn(c.cp2X, c.cp2Y);
+                c.cp2X = cp2.x;
+                c.cp2Y = cp2.y;
+            }
+        } else if (c.type === 'arc') {
+            if (typeof c.fishDeflection === 'number') {
+                c.fishDeflection = parseFloat((c.fishDeflection * scaleMag * (flipOrientation ? -1 : 1)).toFixed(2));
+            }
+            if (typeof c.cpX === 'number' && typeof c.cpY === 'number') {
+                const cp = mapPtFn(c.cpX, c.cpY);
+                c.cpX = cp.x;
+                c.cpY = cp.y;
+            }
+        } else if (c.type === 'contour-tool' && Array.isArray(c.pts)) {
+            c.pts.forEach(pt => {
+                const np = mapPtFn(pt.x, pt.y);
+                pt.x = np.x;
+                pt.y = np.y;
+            });
+        }
+    });
+
+    // 3. Преобразуем радиусы выделенных окружностей
+    if (typeof circles !== 'undefined' && scaleMag !== 1.0) {
+        selectedDesignLines.forEach(l => {
+            if (l.isCircle && circles[l.circleIndex]) {
+                circles[l.circleIndex].radius = parseFloat((circles[l.circleIndex].radius * scaleMag).toFixed(2));
+            }
+        });
+    }
+}
+
 function mirrorSubpath(axis) {
     const targetPoints = getUniquePointsInSelection();
     if (!targetPoints || targetPoints.length === 0) {
-        currentStatusLog = "Ошибка: сначала выделите фиолетовые линии чертежа!";
+        currentStatusLog = "Ошибка: сначала выделите линии или кривые чертежа!";
         draw();
         return;
     }
@@ -665,31 +894,16 @@ function mirrorSubpath(axis) {
     targetPoints.forEach(p => { sumX += p.x; sumY += p.y; });
     const centerX = sumX / targetPoints.length;
     const centerY = sumY / targetPoints.length;
-    const targetNames = new Set(targetPoints.map(p => p.name));
 
-    targetPoints.forEach(p => {
-        if (axis === 'OX') p.y = 2 * centerY - p.y;
-        else if (axis === 'OY') p.x = 2 * centerX - p.x;
-    });
+    applyTransformToSelection(
+        (x, y) => axis === 'OX'
+            ? { x: x, y: 2 * centerY - y }
+            : { x: 2 * centerX - x, y: y },
+        1.0,
+        true
+    );
 
-    curves.forEach(c => {
-        if (targetNames.has(c.start) || targetNames.has(c.end)) {
-            if (axis === 'OX') {
-                if (typeof c.cpY === 'number') c.cpY = 2 * centerY - c.cpY;
-                if (typeof c.cp2Y === 'number') c.cp2Y = 2 * centerY - c.cp2Y;
-            } else if (axis === 'OY') {
-                if (typeof c.cpX === 'number') c.cpX = 2 * centerX - c.cpX;
-                if (typeof c.cp2X === 'number') c.cp2X = 2 * centerX - c.cp2X;
-                if (c.type === 'bezier' && typeof c.cpX === 'number' && typeof c.cp2X === 'number') {
-                    const tmpX = c.cpX; c.cpX = c.cp2X; c.cp2X = tmpX;
-                }
-                if (c.type === 'arc' && typeof c.fishDeflection === 'number') {
-                    c.fishDeflection = -c.fishDeflection;
-                }
-            }
-        }
-    });
-    currentStatusLog = `Участок успешно отзеркален по оси ${axis} относительно центра конструкции.`;
+    currentStatusLog = `Выделенный участок отзеркален по оси ${axis} вместе со всеми кривыми.`;
     draw();
 }
 
@@ -705,10 +919,11 @@ function executeSubpathNumericalMove() {
     }
     const deltaX = inputX * PIXELS_PER_CM;
     const deltaY = -inputY * PIXELS_PER_CM;
-    targetPoints.forEach(p => { p.x += deltaX; p.y += deltaY; });
+    applyTransformToSelection((x, y) => ({ x: x + deltaX, y: y + deltaY }), 1.0, false);
+
     document.getElementById('subpath-move-x').value = "0";
     document.getElementById('subpath-move-y').value = "0";
-    currentStatusLog = `Участок смещен на OX: ${inputX} см, OY: ${inputY} см. Смежные швы пересчитаны.`;
+    currentStatusLog = `Участок смещён на OX: ${inputX} см, OY: ${inputY} см.`;
     draw();
 }
 
@@ -725,38 +940,19 @@ function executeSubpathScale() {
     targetPoints.forEach(p => { sumX += p.x; sumY += p.y; });
     const centerX = sumX / targetPoints.length;
     const centerY = sumY / targetPoints.length;
-    const targetNames = new Set(targetPoints.map(p => p.name));
 
-    targetPoints.forEach(p => {
-        p.x = centerX + (p.x - centerX) * factor;
-        p.y = centerY + (p.y - centerY) * factor;
-    });
-    if (typeof circles !== 'undefined') {
-        selectedDesignLines.forEach(l => {
-            if (l.isCircle && circles[l.circleIndex]) {
-                circles[l.circleIndex].radius = parseFloat((circles[l.circleIndex].radius * factor).toFixed(2));
-            }
-        });
-    }
-    curves.forEach(c => {
-        if (targetNames.has(c.start) || targetNames.has(c.end)) {
-            if (typeof c.cpX === 'number' && typeof c.cpY === 'number') {
-                c.cpX = centerX + (c.cpX - centerX) * factor;
-                c.cpY = centerY + (c.cpY - centerY) * factor;
-            }
-            if (typeof c.cp2X === 'number' && typeof c.cp2Y === 'number') {
-                c.cp2X = centerX + (c.cp2X - centerX) * factor;
-                c.cp2Y = centerY + (c.cp2Y - centerY) * factor;
-            }
-            if (c.type === 'arc' && typeof c.fishDeflection === 'number') {
-                c.fishDeflection = parseFloat((c.fishDeflection * factor).toFixed(1));
-            }
-        }
-    });
-    currentStatusLog = `Масштаб участка успешно изменен на ${scaleInput}%`;
+    applyTransformToSelection(
+        (x, y) => ({
+            x: centerX + (x - centerX) * factor,
+            y: centerY + (y - centerY) * factor
+        }),
+        factor,
+        false
+    );
+
+    currentStatusLog = `Масштаб выделенного участка изменён на ${scaleInput}%.`;
     draw();
 }
-
 function executeSubpathDuplicate() {
     const inputX = parseFloat(document.getElementById('subpath-move-x').value) || 0;
     const inputY = parseFloat(document.getElementById('subpath-move-y').value) || 0;
@@ -834,18 +1030,31 @@ function togglePatternCreationMode() {
     if (currentWorkScreen !== 'design') { currentStatusLog = "Создавать лекала можно только на экране 'Чертеж'!"; draw(); return; }
     patternCreationActive = !patternCreationActive;
     const btn = document.getElementById('btn-create-pattern');
-    if (patternCreationActive) {
+       if (patternCreationActive) {
         if (deleteMode) toggleDeleteMode(); setDrawMode('none'); if (contourToolActive) toggleContourTool();
-        selectedCreationPoints = []; btn.classList.add('btn-purple-active');
-        currentStatusLog = "Режим создания лекала активен: кликайте последовательно по точкам чертежа.";
+        selectedCreationPoints = [];
+        patternFoldSegment = null;
+        btn.classList.add('btn-purple-active');
+        currentStatusLog = "Режим создания лекала активен: кликайте по точкам контура (двойной клик по прямой — сгиб детали).";
     } else {
-        btn.classList.remove('btn-purple-active'); selectedCreationPoints = []; currentStatusLog = "Режим создания лекала отменен.";
+        btn.classList.remove('btn-purple-active');
+        selectedCreationPoints = [];
+        patternFoldSegment = null;
+        currentStatusLog = "Режим создания лекала отменен.";
     }
+
     draw();
 }
 
 function switchWorkScreen(screenName) {
     currentWorkScreen = screenName;
+        if (screenName !== 'patterns' && typeof close3dFittingPanel === 'function') {
+        close3dFittingPanel();
+    }
+    if (screenName !== 'patterns' && typeof is3dSewingMode !== 'undefined' && is3dSewingMode && typeof toggle3dSewingMode === 'function') {
+        toggle3dSewingMode();
+    }
+
     document.getElementById('btn-screen-design').classList.remove('active');
     document.getElementById('btn-screen-patterns').classList.remove('active');
     document.getElementById('btn-screen-layout').classList.remove('active');
@@ -874,15 +1083,29 @@ function switchWorkScreen(screenName) {
         document.getElementById('nesting-metrics').style.display = 'flex';
         if (patternCreationActive) togglePatternCreationMode();
         selectedPatternInstance = null;
-        rebuildLayoutInstances();
-        currentStatusLog = "Экран автоматической Раскладки активен. Нажмите 'Авто-Раскладка' для симуляции настила.";
+              if (!layoutInstances || layoutInstances.length === 0) {
+          rebuildLayoutInstances();
+      } else {
+          calculateNestingMetrics();
+      }
+      currentStatusLog = "Экран автоматической Раскладки активен. Позиции деталей сохранены.";
+
     }
     cameraOffset = { x: canvas.width / 2, y: canvas.height / 2 };
     zoom = 1.0;
     draw();
 }
 
+
 function openPatternParamsModal() {
+    const foldGroup = document.getElementById('pattern-fold-group');
+    const foldCb = document.getElementById('pattern-mirror-fold');
+    if (foldGroup && foldCb) {
+        foldCb.checked = false;
+        foldGroup.style.display = patternFoldSegment ? 'flex' : 'none';
+    }
+    const dartsCountInput = document.getElementById('pattern-darts-count');
+    if (dartsCountInput) dartsCountInput.value = 1;
     document.getElementById('pattern-params-overlay').style.display = 'flex';
     document.getElementById('pattern-meta-name').focus();
     document.getElementById('pattern-meta-name').select();
@@ -903,10 +1126,11 @@ function openLayoutParamsModal() {
             const div = document.createElement('div');
             div.className = 'checkbox-group';
             div.style.justifyContent = 'space-between'; div.style.width = '100%';
+            const checkedAttr = tpl.requirePhysicalMirrorPair ? 'checked' : '';
             div.innerHTML = `
                 <span style="font-size: 13px; font-weight: bold; color: #333;">${tpl.name} (x${tpl.count})</span>
                 <label style="font-size: 12px; font-weight: normal; color: #555; display: flex; align-items: center; gap: 4px; cursor: pointer;">
-                    <input type="checkbox" class="layout-mirror-spec-cb" data-tpl-id="${tpl.id}" style="width:14px; height:14px;"> Кроить парную (зеркальную) копию
+                    <input type="checkbox" class="layout-mirror-spec-cb" data-tpl-id="${tpl.id}" ${checkedAttr} style="width:14px; height:14px;"> Кроить парную (зеркальную) копию
                 </label>
             `;
             containerTable.appendChild(div);
@@ -930,9 +1154,14 @@ function closeLayoutTemplateModal(isConfirm) {
 
         currentStatusLog = `Параметры ткани сохранены: ${layoutSheetWidth}x${layoutSheetHeight} см.`;
         rebuildLayoutInstances();
-        switchWorkScreen('layout');
+        if (currentWorkScreen !== 'layout') {
+            switchWorkScreen('layout');
+        } else {
+            draw();
+        }
     }
 }
+
 
 function closePatternParamsModal(isConfirm) {
     document.getElementById('pattern-params-overlay').style.display = 'none';
@@ -991,7 +1220,99 @@ function closePatternParamsModal(isConfirm) {
                 } else { tplPoints.push({ x: ptCurr.x, y: ptCurr.y }); }
             }
         }
-        const center = getPolygonCenter(tplPoints);
+                const mirrorFoldChecked = document.getElementById('pattern-mirror-fold')?.checked || false;
+        let savedFoldWorld = null;
+        let savedFoldAxis = null;
+
+        if (patternFoldSegment) {
+            const fPt1 = points.find(p => p.name === patternFoldSegment.start);
+            const fPt2 = points.find(p => p.name === patternFoldSegment.end);
+            if (fPt1 && fPt2) {
+                savedFoldWorld = { p1: { x: fPt1.x, y: fPt1.y }, p2: { x: fPt2.x, y: fPt2.y } };
+
+                                       if (mirrorFoldChecked) {
+                  const ax = fPt2.x - fPt1.x;
+                  const ay = fPt2.y - fPt1.y;
+                  const aLen = Math.hypot(ax, ay) || 1;
+                  const aLenSq = aLen * aLen;
+                  const ux = ax / aLen;
+                  const uy = ay / aLen;
+
+                  // Знаковое расстояние до бесконечной прямой сгиба
+                  const signedDistToFold = (pt) => (pt.x - fPt1.x) * uy - (pt.y - fPt1.y) * ux;
+                  const eps = 2.0;
+
+                  // Определяем, с какой стороны от прямой сгиба лежит само лекало (+1 или -1)
+                  let maxAbsDist = 0;
+                  let bodySign = 1;
+                  tplPoints.forEach(pt => {
+                      const sd = signedDistToFold(pt);
+                      if (Math.abs(sd) > maxAbsDist) {
+                          maxAbsDist = Math.abs(sd);
+                          bodySign = sd >= 0 ? 1 : -1;
+                      }
+                  });
+
+                  // Помечаем каждую вершину: true — лежит строго внутри тела детали, false — лежит на оси сгиба
+                  const nPts = tplPoints.length;
+                  const isBodyPt = tplPoints.map(pt => (signedDistToFold(pt) * bodySign) > eps);
+
+                  // Находим индекс вершины на оси сгиба, сразу после которой начинается выход во внешнюю часть лекала
+                  let startAxisIdx = -1;
+                  for (let i = 0; i < nPts; i++) {
+                      const nextI = (i + 1) % nPts;
+                      if (!isBodyPt.at(i) && isBodyPt.at(nextI)) {
+                          startAxisIdx = i;
+                          break;
+                      }
+                  }
+
+                  if (startAxisIdx !== -1 && maxAbsDist > eps) {
+                      const chain = new Array();
+                      chain.push({ x: tplPoints.at(startAxisIdx).x, y: tplPoints.at(startAxisIdx).y });
+
+                      let cur = (startAxisIdx + 1) % nPts;
+                      let guard = 0;
+                      while (guard <= nPts) {
+                          const pt = tplPoints.at(cur);
+                          chain.push({ x: pt.x, y: pt.y });
+                          if (!isBodyPt.at(cur)) {
+                              // Дошли до второго конца сгиба
+                              break;
+                          }
+                          cur = (cur + 1) % nPts;
+                          guard++;
+                      }
+
+                      if (chain.length >= 3) {
+                          const reflectWorldPt = (pt) => {
+                              const t = ((pt.x - fPt1.x) * ax + (pt.y - fPt1.y) * ay) / aLenSq;
+                              const projX = fPt1.x + t * ax;
+                              const projY = fPt1.y + t * ay;
+                              return { x: 2 * projX - pt.x, y: 2 * projY - pt.y };
+                          };
+
+                          const firstAxisPt = chain.at(0);
+                          const lastAxisPt = chain.at(chain.length - 1);
+                          savedFoldAxis = {
+                              p1: { x: firstAxisPt.x, y: firstAxisPt.y },
+                              p2: { x: lastAxisPt.x, y: lastAxisPt.y }
+                          };
+
+                          const unfolded = chain.slice();
+                          for (let k = chain.length - 2; k >= 1; k--) {
+                              unfolded.push(reflectWorldPt(chain.at(k)));
+                          }
+                          tplPoints = unfolded;
+                      }
+                  }
+              }
+          }
+      }
+
+
+      const center = getPolygonCenter(tplPoints);
+
         tplPoints = tplPoints.map(pt => ({ x: pt.x - center.x, y: pt.y - center.y }));
         const mirrorOXChecked = document.getElementById('pattern-mirror-ox').checked;
         const mirrorOYChecked = document.getElementById('pattern-mirror-oy').checked;
@@ -1005,19 +1326,47 @@ function closePatternParamsModal(isConfirm) {
         }
         if (clockSum > 0) tplPoints.reverse();
 
-        const newTemplate = {
-            id: 'tpl_' + Date.now(),
-            name: name,
-            product: product,
-            sizes: sizes,
-            material: material,
-            points: tplPoints,
-            count: count,
-            seamAllowance: seamAllowance,
-            grainAngle: grainAngle,
-            darts: [],
-            pivotCenter: center
-        };
+        // Если сгиб был выбран, но деталь НЕ раскрывалась в разворот — сохраняем локальный отрезок сгиба (без припуска)
+        let localFoldEdge = null;
+        if (savedFoldWorld && !mirrorFoldChecked) {
+            const mapToLocal = (pt) => {
+                let lx = pt.x - center.x;
+                let ly = pt.y - center.y;
+                if (mirrorOXChecked) ly = -ly;
+                if (mirrorOYChecked) lx = -lx;
+                return { x: lx, y: ly };
+            };
+            localFoldEdge = {
+                p1: mapToLocal(savedFoldWorld.p1),
+                p2: mapToLocal(savedFoldWorld.p2)
+            };
+        }
+
+              const newTemplate = {
+          id: 'tpl_' + Date.now(),
+          name: name,
+          product: product,
+          sizes: sizes,
+          material: material,
+          points: tplPoints,
+          halfPoints: savedFoldWorld ? tplPoints.map(pt => ({ x: pt.x, y: pt.y })) : null,
+          count: count,
+          seamAllowance: seamAllowance,
+          grainAngle: grainAngle,
+          darts: [],
+          notches: [],
+          foldEdge: localFoldEdge,
+          unfoldedFromAxis: savedFoldAxis,
+          sourceFoldSegment: patternFoldSegment ? { start: patternFoldSegment.start, end: patternFoldSegment.end } : null,
+          sourceNodeNames: selectedCreationPoints.slice(),
+          mirrorOX: mirrorOXChecked,
+          mirrorOY: mirrorOYChecked,
+          pivotCenter: center
+      };
+      patternFoldSegment = null;
+
+        
+
         patternTemplates.push(newTemplate);
         for (let cIdx = 0; cIdx < count; cIdx++) {
             patternInstances.push({
@@ -1030,22 +1379,232 @@ function closePatternParamsModal(isConfirm) {
             });
         }
 
-        if (hasDartsChecked) {
-            dartCreationActive = true; activeTemplateForDart = newTemplate; selectedCreationPoints = [];
+               const hasNotchesChecked = document.getElementById('pattern-has-notches')?.checked || false;
+        const requestedDartsCount = Math.max(1, parseInt(document.getElementById('pattern-darts-count')?.value, 10) || 1);
+
+        if (hasNotchesChecked) {
+            notchCreationActive = true;
+            activeTemplateForNotch = newTemplate;
+            pendingDartAfterNotch = hasDartsChecked;
+            pendingDartsCountAfterNotch = hasDartsChecked ? requestedDartsCount : 0;
+            notchCreationPolygonRef = selectedCreationPoints.slice();
             if (btn) btn.classList.add('btn-purple-active');
-            currentStatusLog = `Базовое лекало создано! Теперь кликайте по узлам чертежа, чтобы обвести контур ВЫТАЧКИ.`;
-            patternCreationActive = false; document.getElementById('pattern-has-darts').checked = false; draw(); return;
+            currentStatusLog = `Базовое лекало создано! Кликайте по точкам контура для постановки НАДСЕЧЕК, затем нажмите Enter.`;
+            patternCreationActive = false;
+            selectedCreationPoints = [];
+            document.getElementById('pattern-has-darts').checked = false;
+            if (document.getElementById('pattern-has-notches')) document.getElementById('pattern-has-notches').checked = false;
+            draw();
+            return;
         }
+
+        if (hasDartsChecked) {
+            dartCreationActive = true;
+            activeTemplateForDart = newTemplate;
+            remainingDartsCount = requestedDartsCount;
+            totalDartsToCreate = requestedDartsCount;
+            selectedCreationPoints = [];
+            dartExtendSegments = [];
+            if (btn) btn.classList.add('btn-purple-active');
+            currentStatusLog = `Базовое лекало создано! Обведите внутренний контур 1 из ${totalDartsToCreate} по узлам чертежа.`;
+            patternCreationActive = false;
+            document.getElementById('pattern-has-darts').checked = false;
+            if (document.getElementById('pattern-has-notches')) document.getElementById('pattern-has-notches').checked = false;
+            draw();
+            return;
+        }
+
         currentStatusLog = `Лекало "${name}" сохранено!`;
     }
     patternCreationActive = false; if (btn) btn.classList.remove('btn-purple-active'); selectedCreationPoints = [];
-    document.getElementById('pattern-has-darts').checked = false; draw();
+    document.getElementById('pattern-has-darts').checked = false;
+    if (document.getElementById('pattern-has-notches')) document.getElementById('pattern-has-notches').checked = false;
+    draw();
 }
+
+let notchCreationActive = false;
+let activeTemplateForNotch = null;
+let pendingDartAfterNotch = false;
+let pendingDartsCountAfterNotch = 0;
+let notchCreationPolygonRef = [];
+let remainingDartsCount = 0;
+let totalDartsToCreate = 0;
+
+
+function addOrToggleNotchAtNode(targetNode) {
+    if (!notchCreationActive || !activeTemplateForNotch || !targetNode) return;
+    if (!notchCreationPolygonRef.includes(targetNode.name)) {
+        currentStatusLog = `Точка ${targetNode.name} не входит в контур лекала! Выберите узел на границе детали.`;
+        return;
+    }
+
+    const center = activeTemplateForNotch.pivotCenter;
+    const mirrorOX = document.getElementById('pattern-mirror-ox')?.checked || false;
+    const mirrorOY = document.getElementById('pattern-mirror-oy')?.checked || false;
+
+    let lx = targetNode.x - center.x;
+    let ly = targetNode.y - center.y;
+    if (mirrorOX) ly = -ly;
+    if (mirrorOY) lx = -lx;
+
+    if (!activeTemplateForNotch.notches) activeTemplateForNotch.notches = [];
+
+    // Повторный клик по той же точке удаляет надсечку
+    const existIdx = activeTemplateForNotch.notches.findIndex(n => Math.hypot(n.x - lx, n.y - ly) < 2);
+    if (existIdx !== -1) {
+        activeTemplateForNotch.notches.splice(existIdx, 1);
+        currentStatusLog = `Надсечка в точке ${targetNode.name} удалена (всего: ${activeTemplateForNotch.notches.length}). Нажмите Enter для завершения.`;
+        return;
+    }
+
+    // Вычисляем единичный вектор нормали строго ВО ВНУТРЬ лекала по ближайшему углу полигона
+    const pts = activeTemplateForNotch.points;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+        const d = Math.hypot(pts[i].x - lx, pts[i].y - ly);
+        if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+        }
+    }
+
+    const nCount = pts.length;
+    const pPrev = pts[(bestIdx - 1 + nCount) % nCount];
+    const pCurr = pts[bestIdx];
+    const pNext = pts[(bestIdx + 1) % nCount];
+
+    let v1x = pCurr.x - pPrev.x, v1y = pCurr.y - pPrev.y;
+    const l1 = Math.hypot(v1x, v1y) || 1;
+    v1x /= l1; v1y /= l1;
+
+    let v2x = pNext.x - pCurr.x, v2y = pNext.y - pCurr.y;
+    const l2 = Math.hypot(v2x, v2y) || 1;
+    v2x /= l2; v2y /= l2;
+
+    // Вектор внутрь лекала (противоположен внешней нормали припусков)
+    let inX = -(v1y + v2y);
+    let inY = (v1x + v2x);
+    let lenIn = Math.hypot(inX, inY);
+    if (lenIn < 1e-4) {
+        inX = -v1y;
+        inY = v1x;
+        lenIn = Math.hypot(inX, inY) || 1;
+    }
+    inX /= lenIn;
+    inY /= lenIn;
+
+        activeTemplateForNotch.notches.push({
+        x: lx,
+        y: ly,
+        nx: inX,
+        ny: inY,
+        nodeName: targetNode.name
+    });
+
+    // Если лекало раскрыто от сгиба в обе стороны, добавляем симметричную надсечку на вторую половину
+    if (activeTemplateForNotch.unfoldedFromAxis) {
+        const axP1 = activeTemplateForNotch.unfoldedFromAxis.p1;
+        const axP2 = activeTemplateForNotch.unfoldedFromAxis.p2;
+        const ax = axP2.x - axP1.x, ay = axP2.y - axP1.y;
+        const aLenSq = ax * ax + ay * ay || 1;
+        const reflectWorld = (pt) => {
+            const t = ((pt.x - axP1.x) * ax + (pt.y - axP1.y) * ay) / aLenSq;
+            return { x: 2 * (axP1.x + t * ax) - pt.x, y: 2 * (axP1.y + t * ay) - pt.y };
+        };
+        const mirWorld = reflectWorld({ x: targetNode.x, y: targetNode.y });
+        if (Math.hypot(mirWorld.x - targetNode.x, mirWorld.y - targetNode.y) > 2) {
+            let mlx = mirWorld.x - center.x;
+            let mly = mirWorld.y - center.y;
+            if (mirrorOX) mly = -mly;
+            if (mirrorOY) mlx = -mlx;
+
+            // Отражаем вектор нормали надсечки относительно оси сгиба
+            const ux = ax / Math.sqrt(aLenSq), uy = ay / Math.sqrt(aLenSq);
+            const dotN = inX * ux + inY * uy;
+            const mnx = 2 * dotN * ux - inX;
+            const mny = 2 * dotN * uy - inY;
+
+            activeTemplateForNotch.notches.push({
+                x: mlx,
+                y: mly,
+                nx: mnx,
+                ny: mny,
+                nodeName: targetNode.name + '_m'
+            });
+        }
+    }
+
+    currentStatusLog = `Надсечка добавлена в точке ${targetNode.name} (всего: ${activeTemplateForNotch.notches.length}). Нажмите Enter для продолжения.`;
+}
+
+function finalizeNotchCreation() {
+    if (!notchCreationActive) return;
+    const tpl = activeTemplateForNotch;
+    const shouldStartDarts = pendingDartAfterNotch;
+    const dartsCount = Math.max(1, pendingDartsCountAfterNotch || 1);
+    const notchesCount = tpl && tpl.notches ? tpl.notches.length : 0;
+
+    notchCreationActive = false;
+    activeTemplateForNotch = null;
+    pendingDartAfterNotch = false;
+    pendingDartsCountAfterNotch = 0;
+    notchCreationPolygonRef = [];
+
+    if (shouldStartDarts && tpl) {
+        dartCreationActive = true;
+        activeTemplateForDart = tpl;
+        remainingDartsCount = dartsCount;
+        totalDartsToCreate = dartsCount;
+        selectedCreationPoints = [];
+        dartExtendSegments = [];
+        const btn = document.getElementById('btn-create-pattern');
+        if (btn) btn.classList.add('btn-purple-active');
+        currentStatusLog = `Надсечки сохранены (${notchesCount} шт.). Обведите внутренний контур 1 из ${totalDartsToCreate} по узлам чертежа.`;
+    } else {
+        const btn = document.getElementById('btn-create-pattern');
+        if (btn) btn.classList.remove('btn-purple-active');
+        currentStatusLog = `Постановка надсечек завершена (${notchesCount} шт.). Лекало "${tpl ? tpl.name : ''}" готово!`;
+    }
+    draw();
+}
+
+// Отрезок прямой, отмеченный двойным кликом как линия сгиба детали при создании лекала
+let patternFoldSegment = null;
 // Список отрезков внутреннего контура (вытачки), отмеченных двойным кликом для продления до края припуска
 let dartExtendSegments = [];
 
 canvas.addEventListener('dblclick', (e) => {
-    if (currentWorkScreen !== 'design' || typeof dartCreationActive === 'undefined' || !dartCreationActive) return;
+        if (currentWorkScreen === 'patterns') {
+        const rectP = canvas.getBoundingClientRect();
+        const mxP = (e.clientX - rectP.left - cameraOffset.x) / zoom;
+        const myP = (e.clientY - rectP.top - cameraOffset.y) / zoom;
+        if (typeof handle3dSewingCanvasDblClick === 'function' && handle3dSewingCanvasDblClick(mxP, myP)) {
+            draw();
+        }
+        return;
+    }
+    if (currentWorkScreen !== 'design') return;
+
+        const isPatternMode = typeof patternCreationActive !== 'undefined' && patternCreationActive;
+    const isDartMode = typeof dartCreationActive !== 'undefined' && dartCreationActive;
+
+    // В стандартном режиме чертежа двойной клик по любой существующей точке делает её активной базовой точкой
+    if (!isPatternMode && !isDartMode) {
+        const rectD = canvas.getBoundingClientRect();
+        const mxD = (e.clientX - rectD.left - cameraOffset.x) / zoom;
+        const myD = (e.clientY - rectD.top - cameraOffset.y) / zoom;
+        const targetNode = points.find(pt => Math.hypot(pt.x - mxD, pt.y - myD) < (15 / zoom));
+        if (targetNode) {
+            draggedPoint = null;
+            fixedParentPoint = targetNode;
+            selectedParentPoint = null;
+            currentStatusLog = `Опорная точка переключена на ${targetNode.name}. Продолжайте построение от неё!`;
+            draw();
+        }
+        return;
+    }
+
 
     const rect = canvas.getBoundingClientRect();
     const mouseX = (e.clientX - rect.left - cameraOffset.x) / zoom;
@@ -1060,34 +1619,69 @@ canvas.addEventListener('dblclick', (e) => {
     };
 
     let foundSeg = null;
+    let foundIsStraight = false;
 
-    // 1. Проверяем кривые и линии из массива curves
     for (let c of curves) {
-        const segs = getLineSegments(c);
-        if (!segs) continue;
-        for (let s of segs) {
-            if (distToSeg(mouseX, mouseY, s.x1, s.y1, s.x2, s.y2) < tolerance) {
-                foundSeg = { start: c.start, end: c.end };
-                break;
-            }
-        }
-        if (foundSeg) break;
-    }
+      if (c.type === 'line') {
+          const pA = points.find(p => p.name === c.start);
+          const pB = points.find(p => p.name === c.end);
+          if (pA && pB && distToSeg(mouseX, mouseY, pA.x, pA.y, pB.x, pB.y) < tolerance) {
+              foundSeg = { start: c.start, end: c.end };
+              foundIsStraight = true;
+              break;
+          }
+          continue;
+      }
+      const segs = getLineSegments(c);
+      if (!segs) continue;
+      for (let s of segs) {
+          if (distToSeg(mouseX, mouseY, s.x1, s.y1, s.x2, s.y2) < tolerance) {
+              foundSeg = { start: c.start, end: c.end };
+              foundIsStraight = false;
+              break;
+          }
+      }
+      if (foundSeg) break;
+  }
 
-    // 2. Проверяем основные линии между parentName и point
+    // 2. Проверяем основные прямые линии между parentName и point
     if (!foundSeg) {
         for (let pt of points) {
             if (pt.connect && pt.parentName) {
                 const parent = points.find(p => p.name === pt.parentName);
                 if (parent && distToSeg(mouseX, mouseY, parent.x, parent.y, pt.x, pt.y) < tolerance) {
                     foundSeg = { start: parent.name, end: pt.name };
+                    foundIsStraight = true;
                     break;
                 }
             }
         }
     }
 
-    if (foundSeg) {
+    if (!foundSeg) return;
+
+    // В режиме создания лекала двойной клик по прямой задаёт/снимает линию сгиба
+    if (isPatternMode) {
+        if (!foundIsStraight) {
+            currentStatusLog = "Линией сгиба может быть только прямая линия!";
+            draw();
+            return;
+        }
+        if (patternFoldSegment &&
+            ((patternFoldSegment.start === foundSeg.start && patternFoldSegment.end === foundSeg.end) ||
+             (patternFoldSegment.start === foundSeg.end && patternFoldSegment.end === foundSeg.start))) {
+            patternFoldSegment = null;
+            currentStatusLog = `Отметка сгиба снята с отрезка ${foundSeg.start}–${foundSeg.end}.`;
+        } else {
+            patternFoldSegment = foundSeg;
+            currentStatusLog = `Отрезок ${foundSeg.start}–${foundSeg.end} отмечен как СГИБ ДЕТАЛИ.`;
+        }
+        draw();
+        return;
+    }
+
+    // В режиме создания вытачки двойной клик отмечает выход сторон на припуск
+    if (isDartMode) {
         const existIdx = dartExtendSegments.findIndex(seg =>
             (seg.start === foundSeg.start && seg.end === foundSeg.end) ||
             (seg.start === foundSeg.end && seg.end === foundSeg.start)
@@ -1162,21 +1756,72 @@ function finalizeDartCreation() {
         }
     });
 
-    activeTemplateForDart.darts.push({
-        poly: localDartPoly,
-        extendEndpoints: extendEndpoints
-    });
+          activeTemplateForDart.darts.push({
+      poly: localDartPoly,
+      extendEndpoints: extendEndpoints,
+      sourceNodeNames: selectedCreationPoints.slice(),
+      sourceExtendSegments: dartExtendSegments.map(s => ({ start: s.start, end: s.end }))
+  });
 
-    currentStatusLog = `Внутренний контур интегрирован в лекало "${activeTemplateForDart.name}"${extendEndpoints.length > 0 ? ' (с выходом сторон на припуск)' : ''}!`;
-    dartCreationActive = false; activeTemplateForDart = null; selectedCreationPoints = [];
+
+    if (activeTemplateForDart.unfoldedFromAxis) {
+        const axP1 = activeTemplateForDart.unfoldedFromAxis.p1;
+        const axP2 = activeTemplateForDart.unfoldedFromAxis.p2;
+        const ax = axP2.x - axP1.x, ay = axP2.y - axP1.y;
+        const aLenSq = ax * ax + ay * ay || 1;
+        const mirrorOX = document.getElementById('pattern-mirror-ox')?.checked || false;
+        const mirrorOY = document.getElementById('pattern-mirror-oy')?.checked || false;
+
+        const reflectLocalPt = (lPt) => {
+            let wx = (mirrorOY ? -lPt.x : lPt.x) + center.x;
+            let wy = (mirrorOX ? -lPt.y : lPt.y) + center.y;
+            const t = ((wx - axP1.x) * ax + (wy - axP1.y) * ay) / aLenSq;
+            const rwx = 2 * (axP1.x + t * ax) - wx;
+            const rwy = 2 * (axP1.y + t * ay) - wy;
+            let lx = rwx - center.x;
+            let ly = rwy - center.y;
+            if (mirrorOX) ly = -ly;
+            if (mirrorOY) lx = -lx;
+            return { x: lx, y: ly };
+        };
+
+        activeTemplateForDart.darts.push({
+            poly: localDartPoly.map(reflectLocalPt),
+            extendEndpoints: extendEndpoints.map(ep => ({
+                p1: reflectLocalPt(ep.p1),
+                p2: reflectLocalPt(ep.p2)
+            }))
+        });
+    }
+
+        const builtNumber = totalDartsToCreate - remainingDartsCount + 1;
+    remainingDartsCount = Math.max(0, remainingDartsCount - 1);
+
+    // Сбрасываем выделение узлов и сторон прошлого контура, чтобы он исчез с чертежа
+    selectedCreationPoints = [];
     dartExtendSegments = [];
-    document.getElementById('btn-create-pattern').classList.remove('btn-purple-active'); draw();
+
+    if (remainingDartsCount > 0) {
+        const nextNumber = builtNumber + 1;
+        currentStatusLog = `Внутренний контур ${builtNumber} из ${totalDartsToCreate} построен! Можете строить новый контур (${nextNumber} из ${totalDartsToCreate}, осталось: ${remainingDartsCount}).`;
+        draw();
+        return;
+    }
+
+    currentStatusLog = `Все внутренние контуры (${totalDartsToCreate} шт.) интегрированы в лекало "${activeTemplateForDart.name}"!`;
+    dartCreationActive = false;
+    activeTemplateForDart = null;
+    remainingDartsCount = 0;
+    totalDartsToCreate = 0;
+    document.getElementById('btn-create-pattern').classList.remove('btn-purple-active');
+    draw();
 }
 
 
 function openEditPatternParamsModal() {
     if (!selectedPatternInstance) { currentStatusLog = "Сначала выберите деталь кликом мыши!"; draw(); return; }
     const tpl = patternTemplates.find(t => t.id === selectedPatternInstance.templateId); if (!tpl) return;
+
     document.getElementById('pattern-meta-name').value = tpl.name || "";
     if (document.getElementById('pattern-meta-product')) document.getElementById('pattern-meta-product').value = tpl.product || "";
     if (document.getElementById('pattern-meta-sizes')) document.getElementById('pattern-meta-sizes').value = tpl.sizes || "";
@@ -1184,29 +1829,252 @@ function openEditPatternParamsModal() {
     document.getElementById('pattern-meta-count').value = tpl.count;
     document.getElementById('pattern-seam-allowance').value = tpl.seamAllowance;
     document.getElementById('pattern-grain-angle').value = tpl.grainAngle;
+
+    // 1. Показываем переключатель сгиба, если у лекала есть ось сгиба (foldEdge или unfoldedFromAxis)
+    const foldGroup = document.getElementById('pattern-fold-group');
+    const foldCb = document.getElementById('pattern-mirror-fold');
+    const hasFoldCapability = Boolean(tpl.foldEdge || tpl.unfoldedFromAxis || tpl.sourceFoldSegment);
+    if (foldGroup && foldCb) {
+        foldGroup.style.display = hasFoldCapability ? 'flex' : 'none';
+        foldCb.checked = Boolean(tpl.unfoldedFromAxis);
+    }
+
+    // 2. Сбрасываем галочки добавления новых надсечек и вытачек перед редактированием
+    const notchCb = document.getElementById('pattern-has-notches');
+    const dartCb = document.getElementById('pattern-has-darts');
+    const dartsCountInput = document.getElementById('pattern-darts-count');
+    if (notchCb) notchCb.checked = false;
+    if (dartCb) dartCb.checked = false;
+    if (dartsCountInput) dartsCountInput.value = 1;
+
+    // 3. Добавляем/обновляем панель быстрой очистки существующих надсечек и вытачек у редактируемой детали
+    let editCleanupBar = document.getElementById('edit-pattern-cleanup-bar');
+    const modalContent = document.querySelector('#pattern-params-overlay .modal-window');
+    if (!editCleanupBar && modalContent) {
+        editCleanupBar = document.createElement('div');
+        editCleanupBar.id = 'edit-pattern-cleanup-bar';
+        editCleanupBar.style.cssText = 'display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px;';
+        const actionsRow = modalContent.querySelector('.modal-actions');
+        if (actionsRow) modalContent.insertBefore(editCleanupBar, actionsRow);
+    }
+    if (editCleanupBar) {
+        const nCnt = tpl.notches ? tpl.notches.length : 0;
+        const dCnt = tpl.darts ? tpl.darts.length : 0;
+        editCleanupBar.style.display = (nCnt > 0 || dCnt > 0) ? 'flex' : 'none';
+        editCleanupBar.innerHTML = '';
+        if (nCnt > 0) {
+            const btnClearN = document.createElement('button');
+            btnClearN.type = 'button';
+            btnClearN.style.cssText = 'font-size: 11px; padding: 4px 8px; background: #fff0f5; color: #ad1457; border: 1px solid #e96a96;';
+            btnClearN.textContent = `Удалить надсечки (${nCnt} шт.)`;
+            btnClearN.onclick = () => {
+                tpl.notches = new Array();
+                btnClearN.remove();
+                currentStatusLog = `Все надсечки лекала «${tpl.name}» удалены.`;
+                draw();
+            };
+            editCleanupBar.appendChild(btnClearN);
+        }
+        if (dCnt > 0) {
+            const btnClearD = document.createElement('button');
+            btnClearD.type = 'button';
+            btnClearD.style.cssText = 'font-size: 11px; padding: 4px 8px; background: #fff0f5; color: #ad1457; border: 1px solid #e96a96;';
+            btnClearD.textContent = `Удалить вытачки (${dCnt} шт.)`;
+            btnClearD.onclick = () => {
+                tpl.darts = new Array();
+                btnClearD.remove();
+                currentStatusLog = `Все вытачки лекала «${tpl.name}» удалены.`;
+                draw();
+            };
+            editCleanupBar.appendChild(btnClearD);
+        }
+    }
+
     const confirmBtn = document.querySelector('#pattern-params-overlay .btn-confirm');
     const originalClick = confirmBtn.getAttribute('onclick');
     confirmBtn.setAttribute('onclick', 'saveEditedPatternParams();');
     document.getElementById('pattern-params-overlay').style.display = 'flex';
-    window.editPatternModalCleanup = () => { confirmBtn.setAttribute('onclick', originalClick); };
+
+    window.editPatternModalCleanup = () => {
+        confirmBtn.setAttribute('onclick', originalClick);
+        if (editCleanupBar) editCleanupBar.style.display = 'none';
+    };
+}
+
+function applyFoldStateToExistingTemplate(tpl, wantUnfolded) {
+    if (!tpl) return;
+    const isCurrentlyUnfolded = Boolean(tpl.unfoldedFromAxis);
+    if (wantUnfolded === isCurrentlyUnfolded) return;
+
+    // Случай 1: Деталь была со сгибом (половинка) -> разворачиваем в цельную симметричную деталь
+    if (wantUnfolded && tpl.foldEdge && tpl.foldEdge.p1 && tpl.foldEdge.p2) {
+        if (!tpl.halfPoints) {
+            tpl.halfPoints = tpl.points.map(pt => ({ x: pt.x, y: pt.y }));
+        }
+        const f1 = tpl.foldEdge.p1;
+        const f2 = tpl.foldEdge.p2;
+        const ax = f2.x - f1.x;
+        const ay = f2.y - f1.y;
+        const aLen = Math.hypot(ax, ay) || 1;
+        const aLenSq = aLen * aLen;
+        const ux = ax / aLen, uy = ay / aLen;
+
+        const signedDist = (pt) => (pt.x - f1.x) * uy - (pt.y - f1.y) * ux;
+        const eps = 2.0;
+        let maxAbs = 0, bodySign = 1;
+        tpl.points.forEach(pt => {
+            const sd = signedDist(pt);
+            if (Math.abs(sd) > maxAbs) { maxAbs = Math.abs(sd); bodySign = sd >= 0 ? 1 : -1; }
+        });
+
+        const nPts = tpl.points.length;
+        const isBody = tpl.points.map(pt => (signedDist(pt) * bodySign) > eps);
+        let startIdx = -1;
+        for (let i = 0; i < nPts; i++) {
+            if (!isBody.at(i) && isBody.at((i + 1) % nPts)) { startIdx = i; break; }
+        }
+
+        if (startIdx !== -1 && maxAbs > eps) {
+            const chain = new Array();
+            chain.push({ x: tpl.points.at(startIdx).x, y: tpl.points.at(startIdx).y });
+            let cur = (startIdx + 1) % nPts, guard = 0;
+            while (guard <= nPts) {
+                const pt = tpl.points.at(cur);
+                chain.push({ x: pt.x, y: pt.y });
+                if (!isBody.at(cur)) break;
+                cur = (cur + 1) % nPts;
+                guard++;
+            }
+
+            if (chain.length >= 3) {
+                const reflectLocal = (pt) => {
+                    const t = ((pt.x - f1.x) * ax + (pt.y - f1.y) * ay) / aLenSq;
+                    return { x: 2 * (f1.x + t * ax) - pt.x, y: 2 * (f1.y + t * ay) - pt.y };
+                };
+
+                const unfolded = chain.slice();
+                for (let k = chain.length - 2; k >= 1; k--) {
+                    unfolded.push(reflectLocal(chain.at(k)));
+                }
+
+                let clockSum = 0;
+                for (let i = 0; i < unfolded.length; i++) {
+                    const p1 = unfolded.at(i), p2 = unfolded.at((i + 1) % unfolded.length);
+                    clockSum += (p2.x - p1.x) * (p2.y + p1.y);
+                }
+                if (clockSum > 0) unfolded.reverse();
+
+                tpl.points = unfolded;
+                tpl.savedLocalFoldEdge = { p1: { x: f1.x, y: f1.y }, p2: { x: f2.x, y: f2.y } };
+                tpl.unfoldedFromAxis = {
+                    p1: { x: f1.x + (tpl.pivotCenter?.x || 0), y: f1.y + (tpl.pivotCenter?.y || 0) },
+                    p2: { x: f2.x + (tpl.pivotCenter?.x || 0), y: f2.y + (tpl.pivotCenter?.y || 0) }
+                };
+                tpl.foldEdge = null;
+            }
+        }
+        return;
+    }
+
+    // Случай 2: Деталь была развёрнута -> возвращаем обратно в половинку со сгибом
+    if (!wantUnfolded && isCurrentlyUnfolded) {
+        if (tpl.halfPoints && tpl.halfPoints.length >= 3) {
+            tpl.points = tpl.halfPoints.map(pt => ({ x: pt.x, y: pt.y }));
+        }
+        if (tpl.savedLocalFoldEdge) {
+            tpl.foldEdge = {
+                p1: { x: tpl.savedLocalFoldEdge.p1.x, y: tpl.savedLocalFoldEdge.p1.y },
+                p2: { x: tpl.savedLocalFoldEdge.p2.x, y: tpl.savedLocalFoldEdge.p2.y }
+            };
+        }
+        tpl.unfoldedFromAxis = null;
+    }
 }
 
 function saveEditedPatternParams() {
     if (!selectedPatternInstance) return;
     const tpl = patternTemplates.find(t => t.id === selectedPatternInstance.templateId);
-    if (tpl) {
-        tpl.name = document.getElementById('pattern-meta-name').value || tpl.name;
-        if (document.getElementById('pattern-meta-product')) tpl.product = document.getElementById('pattern-meta-product').value.trim();
-        if (document.getElementById('pattern-meta-sizes')) tpl.sizes = document.getElementById('pattern-meta-sizes').value.trim();
-        if (document.getElementById('pattern-meta-material')) tpl.material = document.getElementById('pattern-meta-material').value.trim();
-        tpl.count = parseInt(document.getElementById('pattern-meta-count').value) || 1;
-        tpl.seamAllowance = parseFloat(document.getElementById('pattern-seam-allowance').value) || 0;
-        const editGrainInput = parseFloat(document.getElementById('pattern-grain-angle').value);
-        tpl.grainAngle = isNaN(editGrainInput) ? 90 : editGrainInput;
-        currentStatusLog = `Параметры лекала "${tpl.name}" успешно обновлены.`;
+    if (!tpl) return;
+
+    tpl.name = document.getElementById('pattern-meta-name').value || tpl.name;
+    if (document.getElementById('pattern-meta-product')) tpl.product = document.getElementById('pattern-meta-product').value.trim();
+    if (document.getElementById('pattern-meta-sizes')) tpl.sizes = document.getElementById('pattern-meta-sizes').value.trim();
+    if (document.getElementById('pattern-meta-material')) tpl.material = document.getElementById('pattern-meta-material').value.trim();
+    tpl.count = parseInt(document.getElementById('pattern-meta-count').value) || 1;
+    tpl.seamAllowance = parseFloat(document.getElementById('pattern-seam-allowance').value) || 0;
+    const editGrainInput = parseFloat(document.getElementById('pattern-grain-angle').value);
+    tpl.grainAngle = isNaN(editGrainInput) ? 90 : editGrainInput;
+
+    // Применяем изменение сгиба/разворота, если у детали есть ось сгиба
+    const foldGroup = document.getElementById('pattern-fold-group');
+    const foldCb = document.getElementById('pattern-mirror-fold');
+    if (foldGroup && foldGroup.style.display !== 'none' && foldCb) {
+        applyFoldStateToExistingTemplate(tpl, foldCb.checked);
     }
+
+    const wantNotches = document.getElementById('pattern-has-notches')?.checked || false;
+    const wantDarts = document.getElementById('pattern-has-darts')?.checked || false;
+    const requestedDartsCount = Math.max(1, parseInt(document.getElementById('pattern-darts-count')?.value, 10) || 1);
+
     document.getElementById('pattern-params-overlay').style.display = 'none';
     if (typeof window.editPatternModalCleanup === 'function') window.editPatternModalCleanup();
+    if (document.getElementById('pattern-has-notches')) document.getElementById('pattern-has-notches').checked = false;
+    if (document.getElementById('pattern-has-darts')) document.getElementById('pattern-has-darts').checked = false;
+
+    // Если пользователь отметил добавление надсечек или достройку вытачек — переключаем на лист «Чертеж»
+    if (wantNotches || wantDarts) {
+        const restoredInstanceId = selectedPatternInstance.id;
+        switchWorkScreen('design');
+        selectedPatternInstance = patternInstances.find(i => i.id === restoredInstanceId) || null;
+
+        // Находим узлы чертежа, относящиеся к контуру этого лекала
+        let contourNodeNames = (tpl.sourceNodeNames || new Array()).filter(n => points.some(p => p.name === n));
+        if (contourNodeNames.length === 0) {
+            const c = tpl.pivotCenter || { x: 0, y: 0 };
+            tpl.points.forEach(lPt => {
+                const wx = c.x + (tpl.mirrorOY ? -lPt.x : lPt.x);
+                const wy = c.y + (tpl.mirrorOX ? -lPt.y : lPt.y);
+                const hit = points.find(p => Math.hypot(p.x - wx, p.y - wy) < 4);
+                if (hit && !contourNodeNames.includes(hit.name)) contourNodeNames.push(hit.name);
+            });
+        }
+
+        if (wantNotches) {
+            if (contourNodeNames.length === 0) {
+                currentStatusLog = "Узлы этого лекала не найдены на чертеже — сначала нажмите «Перенести на чертеж».";
+                draw();
+                return;
+            }
+            notchCreationActive = true;
+            activeTemplateForNotch = tpl;
+            pendingDartAfterNotch = wantDarts;
+            pendingDartsCountAfterNotch = wantDarts ? requestedDartsCount : 0;
+            notchCreationPolygonRef = contourNodeNames;
+            const btn = document.getElementById('btn-create-pattern');
+            if (btn) btn.classList.add('btn-purple-active');
+            currentStatusLog = `Редактирование «${tpl.name}»: кликайте по узлам контура для добавления/снятия НАДСЕЧЕК, затем Enter.`;
+            draw();
+            return;
+        }
+
+        if (wantDarts) {
+            dartCreationActive = true;
+            activeTemplateForDart = tpl;
+            remainingDartsCount = requestedDartsCount;
+            totalDartsToCreate = requestedDartsCount;
+            selectedCreationPoints = new Array();
+            dartExtendSegments = new Array();
+            const btn = document.getElementById('btn-create-pattern');
+            if (btn) btn.classList.add('btn-purple-active');
+            currentStatusLog = `Редактирование «${tpl.name}»: обведите дополнительную вытачку 1 из ${totalDartsToCreate} по узлам чертежа.`;
+            draw();
+            return;
+        }
+    }
+
+    if (typeof rebuild3dSewingVisualLines === 'function') rebuild3dSewingVisualLines();
+    if (typeof update3dSeamsUI === 'function') update3dSeamsUI();
+    currentStatusLog = `Параметры лекала "${tpl.name}" успешно обновлены.`;
     draw();
 }
 
@@ -1215,13 +2083,29 @@ function saveEditedPatternParams() {
 function deleteSelectedPatternInstance() {
     if (!selectedPatternInstance) { currentStatusLog = "Сначала выберите деталь кликом мыши!"; draw(); return; }
     const targetTemplateId = selectedPatternInstance.templateId;
+
+    if (typeof garmentSeams3D !== 'undefined' && Array.isArray(garmentSeams3D)) {
+        garmentSeams3D = garmentSeams3D.filter(s =>
+            s.edgeA?.templateId !== targetTemplateId && s.edgeB?.templateId !== targetTemplateId
+        );
+        if (typeof active3dSeamIndex !== 'undefined') active3dSeamIndex = garmentSeams3D.length > 0 ? 0 : -1;
+        if (typeof pending3dSewingEdgeA !== 'undefined') pending3dSewingEdgeA = null;
+        if (typeof update3dSeamsUI === 'function') update3dSeamsUI();
+        if (typeof rebuild3dSewingVisualLines === 'function') rebuild3dSewingVisualLines();
+    }
+
+    if (typeof removeSelected3dGarmentPiece === 'function') {
+        removeSelected3dGarmentPiece();
+    }
+
     patternInstances = patternInstances.filter(inst => inst.templateId !== targetTemplateId);
     layoutInstances = layoutInstances.filter(inst => inst.templateId !== targetTemplateId);
     patternTemplates = patternTemplates.filter(tpl => tpl.id !== targetTemplateId);
     selectedPatternInstance = null;
-    currentStatusLog = "Лекало полностью и безвозвратно удалено из всей системы САПРа.";
+    currentStatusLog = "Лекало и связанные с ним швы сшивания удалены.";
     draw();
 }
+
 
 function duplicateSelectedPatternInstance() {
     if (!selectedPatternInstance) { currentStatusLog = "Сначала выберите деталь кликом мыши!"; draw(); return; }
@@ -1252,6 +2136,10 @@ function duplicateSelectedPatternInstance() {
         }) : [],
 
         pivotCenter: { ...originalTpl.pivotCenter },
+                notches: originalTpl.notches ? originalTpl.notches.map(n => ({ ...n })) : [],
+                        foldEdge: originalTpl.foldEdge ? { p1: { ...originalTpl.foldEdge.p1 }, p2: { ...originalTpl.foldEdge.p2 } } : null,
+
+
         requirePhysicalMirrorPair: originalTpl.requirePhysicalMirrorPair || false
     };
 
@@ -1270,6 +2158,272 @@ function duplicateSelectedPatternInstance() {
     selectedPatternInstance = newInstance;
     currentStatusLog = `Создано независимое лекало "${newName}" как копия оригинала!`;
     draw();
+}
+
+function mirrorSelectedPatternInstance() {
+    if (!selectedPatternInstance) {
+        currentStatusLog = "Сначала кликните по лекалу, чтобы отзеркалить его!";
+        draw();
+        return;
+    }
+
+    const tpl = patternTemplates.find(t => t.id === selectedPatternInstance.templateId);
+    if (!tpl || !tpl.points || tpl.points.length < 3) return;
+
+    // Отражаем контур по горизонтали (X -> -X) и разворачиваем порядок обхода, чтобы припуски оставались снаружи
+    tpl.points = tpl.points.map(pt => ({ x: -pt.x, y: pt.y })).reverse();
+
+    // Отражаем внутренние вытачки
+    if (tpl.darts && tpl.darts.length > 0) {
+        tpl.darts = tpl.darts.map(dItem => {
+            if (Array.isArray(dItem)) {
+                return dItem.map(pt => ({ x: -pt.x, y: pt.y })).reverse();
+            }
+            const mirroredPoly = (dItem.poly || new Array()).map(pt => ({ x: -pt.x, y: pt.y })).reverse();
+            const mirroredExt = (dItem.extendEndpoints || new Array()).map(ep => ({
+                p1: { x: -ep.p1.x, y: ep.p1.y },
+                p2: { x: -ep.p2.x, y: ep.p2.y }
+            }));
+            return Object.assign({}, dItem, { poly: mirroredPoly, extendEndpoints: mirroredExt });
+        });
+    }
+
+    // Отражаем надсечки
+    if (tpl.notches && tpl.notches.length > 0) {
+        tpl.notches = tpl.notches.map(n => Object.assign({}, n, {
+            x: -n.x,
+            nx: -n.nx
+        }));
+    }
+
+    // Отражаем линию сгиба (если задана)
+    if (tpl.foldEdge && tpl.foldEdge.p1 && tpl.foldEdge.p2) {
+        tpl.foldEdge = {
+            p1: { x: -tpl.foldEdge.p1.x, y: tpl.foldEdge.p1.y },
+            p2: { x: -tpl.foldEdge.p2.x, y: tpl.foldEdge.p2.y }
+        };
+    }
+
+    // Отражаем угол долевой нити
+    if (typeof tpl.grainAngle === 'number') {
+        tpl.grainAngle = (180 - tpl.grainAngle + 360) % 360;
+    }
+
+    if (typeof rebuild3dSewingVisualLines === 'function') rebuild3dSewingVisualLines();
+    if (typeof update3dSeamsUI === 'function') update3dSeamsUI();
+
+    currentStatusLog = `Лекало «${tpl.name}» отзеркалено по горизонтали!`;
+    draw();
+    // --- ОБРАТНЫЙ ПЕРЕНОС ВЫДЕЛЕННОГО ЛЕКАЛА НА ЛИСТ «ЧЕРТЕЖ» ---
+function fitCubicBezierToChain(chainPts) {
+  const m = chainPts.length;
+  const p0 = chainPts.at(0);
+  const p3 = chainPts.at(m - 1);
+  const fallback = {
+      cpX: p0.x + (p3.x - p0.x) * 0.33,
+      cpY: p0.y + (p3.y - p0.y) * 0.33,
+      cp2X: p0.x + (p3.x - p0.x) * 0.66,
+      cp2Y: p0.y + (p3.y - p0.y) * 0.66
+  };
+  if (m < 4) return fallback;
+
+  const u = new Float64Array(m);
+  let totalLen = 0;
+  for (let i = 1; i < m; i++) {
+      totalLen += Math.hypot(chainPts.at(i).x - chainPts.at(i - 1).x, chainPts.at(i).y - chainPts.at(i - 1).y);
+      u[i] = totalLen;
+  }
+  if (totalLen < 1e-4) return fallback;
+  for (let i = 1; i < m; i++) u[i] /= totalLen;
+
+  let c00 = 0, c01 = 0, c11 = 0, x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+  for (let i = 1; i < m - 1; i++) {
+      const t = u[i], mt = 1 - t;
+      const b0 = mt * mt * mt, b1 = 3 * mt * mt * t, b2 = 3 * mt * t * t, b3 = t * t * t;
+      c00 += b1 * b1; c01 += b1 * b2; c11 += b2 * b2;
+      const rx = chainPts.at(i).x - (b0 * p0.x + b3 * p3.x);
+      const ry = chainPts.at(i).y - (b0 * p0.y + b3 * p3.y);
+      x0 += b1 * rx; x1 += b2 * rx; y0 += b1 * ry; y1 += b2 * ry;
+  }
+
+  const det = c00 * c11 - c01 * c01;
+  if (Math.abs(det) < 1e-6) return fallback;
+
+  const cp1x = (x0 * c11 - x1 * c01) / det;
+  const cp1y = (y0 * c11 - y1 * c01) / det;
+  const cp2x = (c00 * x1 - c01 * x0) / det;
+  const cp2y = (c00 * y1 - c01 * y0) / det;
+
+  if (Math.hypot(cp1x - p0.x, cp1y - p0.y) > totalLen * 1.2 || Math.hypot(cp2x - p3.x, cp2y - p3.y) > totalLen * 1.2) {
+      return fallback;
+  }
+  return { cpX: cp1x, cpY: cp1y, cp2X: cp2x, cp2Y: cp2y };
+}
+
+function transferSelectedPatternToDraft() {
+  if (!selectedPatternInstance) {
+      currentStatusLog = "Сначала кликните по лекалу на листе «Лекала», чтобы перенести его на чертёж!";
+      draw();
+      return;
+  }
+
+  const tpl = patternTemplates.find(t => t.id === selectedPatternInstance.templateId);
+  if (!tpl || !tpl.points || tpl.points.length < 3) return;
+
+  const localCenter = getPolygonCenter(tpl.points);
+  const isMir = Boolean(selectedPatternInstance.isMirrored);
+
+  // Переводим локальные вершины лекала в абсолютные координаты с учётом отражения
+  const mapLocalToScreen = (pt) => {
+      const mirY = isMir ? (localCenter.y - (pt.y - localCenter.y)) : pt.y;
+      return { x: pt.x, y: mirY };
+  };
+
+  const rawPoly = tpl.points.map(mapLocalToScreen);
+
+  // Определяем целевую позицию на листе «Чертеж» (справа от существующих точек, чтобы не накладываться)
+  let targetOffsetX = 400;
+  let targetOffsetY = 300;
+  if (points.length > 1) {
+      let maxDraftX = -Infinity, sumDraftY = 0;
+      points.forEach(p => {
+          if (p.x > maxDraftX) maxDraftX = p.x;
+          sumDraftY += p.y;
+      });
+      let minPolyX = Infinity;
+      rawPoly.forEach(p => { if (p.x < minPolyX) minPolyX = p.x; });
+      targetOffsetX = maxDraftX - minPolyX + 120;
+      targetOffsetY = sumDraftY / points.length;
+  } else if (points.length === 1 && points.at(0).name === 'A0' && curves.length === 0) {
+      // Если на чертеже только пустая стартовая точка A0 — заменяем её новой конструкцией
+      points = new Array();
+  }
+
+  const toDraftWorld = (pt) => ({
+      x: pt.x + targetOffsetX,
+      y: pt.y + targetOffsetY
+  });
+
+  const draftPoly = rawPoly.map(toDraftWorld);
+
+  // Выделяем опорные угловые вершины полигона (отделяем прямые и углы от дискретизированных дуг)
+  const buildSmartContourOnDraft = (polyPts, closeLoop = true) => {
+      const n = polyPts.length;
+      if (n < 3) return null;
+
+      const cornerIndices = new Array();
+      for (let i = 0; i < n; i++) {
+          const pPrev = polyPts.at((i - 1 + n) % n);
+          const pCurr = polyPts.at(i);
+          const pNext = polyPts.at((i + 1) % n);
+
+          const v1x = pCurr.x - pPrev.x, v1y = pCurr.y - pPrev.y;
+          const v2x = pNext.x - pCurr.x, v2y = pNext.y - pCurr.y;
+          const l1 = Math.hypot(v1x, v1y);
+          const l2 = Math.hypot(v2x, v2y);
+
+          if (l1 < 1e-4 || l2 < 1e-4) continue;
+          const cosA = (v1x * v2x + v1y * v2y) / (l1 * l2);
+
+          // Угол излома > ~20° или длинный прямой сегмент (> 22 px) считаем опорным узлом
+          if (cosA < 0.94 || l1 > 22 || l2 > 22) {
+              cornerIndices.push(i);
+          }
+      }
+
+      if (cornerIndices.length < 3) {
+          cornerIndices.length = 0;
+          for (let i = 0; i < n; i++) cornerIndices.push(i);
+      }
+
+      // Создаём узлы чертежа в опорных вершинах
+      const createdNodes = new Array();
+      for (let k = 0; k < cornerIndices.length; k++) {
+          const pt = polyPts.at(cornerIndices.at(k));
+          const nodeName = 'A' + points.length;
+          const prevNode = k > 0 ? createdNodes.at(k - 1) : null;
+          const newNode = {
+              x: pt.x,
+              y: pt.y,
+              name: nodeName,
+              connect: Boolean(prevNode),
+              parentName: prevNode ? prevNode.name : null
+          };
+          points.push(newNode);
+          createdNodes.push(newNode);
+      }
+
+      // Соединяем узлы прямыми или плавными кривыми Безье
+      const cCount = cornerIndices.length;
+      const limit = closeLoop ? cCount : (cCount - 1);
+      for (let k = 0; k < limit; k++) {
+          const idxStart = cornerIndices.at(k);
+          const idxEnd = cornerIndices.at((k + 1) % cCount);
+          const nodeA = createdNodes.at(k);
+          const nodeB = createdNodes.at((k + 1) % cCount);
+
+          const chain = new Array();
+          let cur = idxStart;
+          let guard = 0;
+          while (guard <= n) {
+              chain.push(polyPts.at(cur));
+              if (cur === idxEnd) break;
+              cur = (cur + 1) % n;
+              guard++;
+          }
+
+          if (chain.length > 3) {
+              const bez = fitCubicBezierToChain(chain);
+              curves.push({
+                  type: 'bezier',
+                  start: nodeA.name,
+                  end: nodeB.name,
+                  cpX: bez.cpX,
+                  cpY: bez.cpY,
+                  cp2X: bez.cp2X,
+                  cp2Y: bez.cp2Y
+              });
+          } else if (k === cCount - 1 && closeLoop) {
+              // Замыкающий прямой отрезок контура
+              curves.push({
+                  type: 'line',
+                  start: nodeA.name,
+                  end: nodeB.name
+              });
+          }
+      }
+
+      return createdNodes;
+  };
+
+  // 1. Строим внешний контур лекала на чертеже
+  const mainNodes = buildSmartContourOnDraft(draftPoly, true);
+
+  // 2. Переносим внутренние контуры (вытачки), если они есть в паспорте лекала
+  if (tpl.darts && tpl.darts.length > 0) {
+      tpl.darts.forEach(dartItem => {
+          const rawDart = Array.isArray(dartItem) ? dartItem : (dartItem.poly || new Array());
+          if (rawDart.length >= 3) {
+              const draftDartPoly = rawDart.map(pt => toDraftWorld(mapLocalToScreen(pt)));
+              buildSmartContourOnDraft(draftDartPoly, true);
+          }
+      });
+  }
+
+  const pieceName = tpl.name;
+  switchWorkScreen('design');
+
+  if (mainNodes && mainNodes.length > 0) {
+      fixedParentPoint = mainNodes.at(mainNodes.length - 1);
+      cameraOffset = {
+          x: (canvas.width / 2) - targetOffsetX,
+          y: (canvas.height / 2) - targetOffsetY
+      };
+  }
+
+  currentStatusLog = `Лекало «${pieceName}» перенесено на лист «Чертеж» (опорных узлов: ${mainNodes ? mainNodes.length : 0}).`;
+  draw();
+}
 }
 
 // ==========================================
@@ -1469,12 +2623,27 @@ function resolveNodeDeletion(action) {
         draw();
         return;
     }
-    const ptToDelete = points[nodePendingDeleteIndex];
-    const parent = points.find(p => p.name === ptToDelete.parentName);
-    const child = points.find(p => p.parentName === ptToDelete.name);
-    points = points.filter((_, idx) => idx !== nodePendingDeleteIndex);
-    curves = curves.filter(c => c.start !== ptToDelete.name && c.end !== ptToDelete.name);
-    circles = circles.filter(circle => circle.nodeName !== ptToDelete.name);
+      const ptToDelete = points[nodePendingDeleteIndex];
+  const parent = points.find(p => p.name === ptToDelete.parentName);
+  const child = points.find(p => p.parentName === ptToDelete.name);
+
+  // Находим соседей, соединённых через Shift-линии в массиве curves
+  const connectedShiftNeighbors = new Array();
+  curves.forEach(c => {
+      if (c.type === 'line') {
+          if (c.start === ptToDelete.name) connectedShiftNeighbors.push(c.end);
+          else if (c.end === ptToDelete.name) connectedShiftNeighbors.push(c.start);
+      }
+  });
+
+  points = points.filter((_, idx) => idx !== nodePendingDeleteIndex);
+  curves = curves.filter(c => c.start !== ptToDelete.name && c.end !== ptToDelete.name);
+  circles = circles.filter(circle => circle.nodeName !== ptToDelete.name);
+
+  if (action === 'reconnect' && connectedShiftNeighbors.length === 2) {
+      curves.push({ type: 'line', start: connectedShiftNeighbors.at(0), end: connectedShiftNeighbors.at(1) });
+  }
+
     if (child) {
         if (action === 'reconnect' && parent) {
             child.parentName = parent.name;
@@ -1597,159 +2766,201 @@ canvas.addEventListener('mousedown', (e) => {
         }
         return;
     }
+        if (e.button === 0 && typeof propGradingState !== 'undefined' && propGradingState.active) {
+        const tolerance = 12 / zoom;
+        const distToSegProp = (px, py, x1, y1, x2, y2) => {
+            const dx = x2 - x1, dy = y2 - y1, lenSq = dx * dx + dy * dy;
+            if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+            let t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+            return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+        };
 
-    if (e.button === 0 && typeof selectLinesMode !== 'undefined' && selectLinesMode) {
-        if (moveSubpathActive) {
-            const selectedPoints = getUniquePointsInSelection();
-            let clickedPointOnSubpath = null;
-            for (let p of selectedPoints) {
-                if (Math.hypot(mouseX - p.x, mouseY - p.y) < (20 / zoom)) {
-                    clickedPointOnSubpath = p;
-                    break;
-                }
-            }
-            if (clickedPointOnSubpath) {
-                isDraggingSubpath = true;
-                subpathDragStartMouse = { x: mouseX, y: mouseY };
-                currentStatusLog = "Перетаскивайте участок. Отпустите мышь для фиксации.";
-                e.preventDefault();
-                return;
-            }
-        } else {
-            let clickedLine = null;
-            const tolerance = 10 / zoom;
+        let clickedLine = null;
 
-            function distanceToSegment(px, py, x1, y1, x2, y2) {
-                const dx = x2 - x1;
-                const dy = y2 - y1;
-                const lenSq = dx * dx + dy * dy;
-                if (lenSq === 0) return Math.hypot(px - x1, py - y1);
-                let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
-                t = Math.max(0, Math.min(1, t));
-                return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-            }
-
-            let clickedCircleIdx = null;
-            if (typeof circles !== 'undefined') {
-                for (let idx = 0; idx < circles.length; idx++) {
-                    const centerNode = points.find(p => p.name === circles[idx].nodeName);
-                    if (centerNode) {
-                        const radiusPx = circles[idx].radius * PIXELS_PER_CM;
-                        const distToCenter = Math.hypot(mouseX - centerNode.x, mouseY - centerNode.y);
-                        if (Math.abs(distToCenter - radiusPx) < tolerance) {
-                            clickedCircleIdx = idx;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (clickedCircleIdx !== null) {
-                const existingCircleIdx = selectedDesignLines.findIndex(l => l.isCircle && l.circleIndex === clickedCircleIdx);
-                if (existingCircleIdx !== -1) {
-                    selectedDesignLines.splice(existingCircleIdx, 1);
-                    currentStatusLog = `Выделение снято с окружности "${circles[clickedCircleIdx].name}"`;
-                } else {
-                    selectedDesignLines.push({ isCircle: true, circleIndex: clickedCircleIdx, start: circles[clickedCircleIdx].nodeName, end: circles[clickedCircleIdx].nodeName });
-                    currentStatusLog = `Выделена окружность "${circles[clickedCircleIdx].name}"`;
-                }
-                const subpathWin = document.getElementById('selection-control-window');
-                if (subpathWin) subpathWin.style.display = selectedDesignLines.length > 0 ? 'flex' : 'none';
-                draw();
-                return;
-            }
-
-            for (let c of curves) {
-                const pStart = points.find(p => p.name === c.start);
-                const pEnd = points.find(p => p.name === c.end);
-                if (!pStart || !pEnd) continue;
-                let isHit = false;
-                if (c.type === 'line') {
-                    if (distanceToSegment(mouseX, mouseY, pStart.x, pStart.y, pEnd.x, pEnd.y) < tolerance) isHit = true;
-                } else if (c.type === 'contour-tool' && c.pts && c.pts.length > 1) {
-                    for (let k = 1; k < c.pts.length; k++) {
-                        if (distanceToSegment(mouseX, mouseY, c.pts[k - 1].x, c.pts[k - 1].y, c.pts[k].x, c.pts[k].y) < tolerance) {
-                            isHit = true;
-                            break;
-                        }
-                    }
-                } else if (c.type === 'arc') {
-                    let lastX = pStart.x, lastY = pStart.y;
-                    const steps = 30;
-                    const dx = pEnd.x - pStart.x, dy = pEnd.y - pStart.y;
-                    const perpX = -dy, perpY = dx;
-                    for (let k = 1; k <= steps; k++) {
-                        const t = k / steps;
-                        let cx, cy;
-                        if (c.shapeType === 's-shape') {
-                            const peakT = c.fishPeak / 100;
-                            const factor = t < peakT ? Math.sin((t / peakT) * Math.PI) : -Math.sin(((t - peakT) / (1 - peakT)) * Math.PI);
-                            cx = pStart.x + dx * t + perpX * (c.fishDeflection / PIXELS_PER_CM) * factor;
-                            cy = pStart.y + dy * t + perpY * (c.fishDeflection / PIXELS_PER_CM) * factor;
-                        } else {
-                            cx = pStart.x + dx * t + perpX * (c.fishDeflection / PIXELS_PER_CM) * Math.sin(t * Math.PI);
-                            cy = pStart.y + dy * t + perpY * (c.fishDeflection / PIXELS_PER_CM) * Math.sin(t * Math.PI);
-                        }
-                        if (distanceToSegment(mouseX, mouseY, lastX, lastY, cx, cy) < tolerance) {
-                            isHit = true;
-                            break;
-                        }
-                        lastX = cx;
-                        lastY = cy;
-                    }
-                } else if (c.type === 'bezier') {
-                    let lastX = pStart.x, lastY = pStart.y;
-                    const steps = 30;
-                    for (let k = 1; k <= steps; k++) {
-                        const t = k / steps;
-                        const cx = Math.pow(1 - t, 3) * pStart.x + 3 * Math.pow(1 - t, 2) * t * c.cpX + 3 * (1 - t) * t * t * c.cp2X + t * t * t * pEnd.x;
-                        const cy = Math.pow(1 - t, 3) * pStart.y + 3 * Math.pow(1 - t, 2) * t * c.cpY + 3 * (1 - t) * t * t * c.cp2Y + t * t * t * pEnd.y;
-                        if (distanceToSegment(mouseX, mouseY, lastX, lastY, cx, cy) < tolerance) {
-                            isHit = true;
-                            break;
-                        }
-                        lastX = cx;
-                        lastY = cy;
-                    }
-                }
-                if (isHit) {
+        for (let c of curves) {
+            const segs = getLineSegments(c);
+            if (!segs) continue;
+            for (let s of segs) {
+                if (distToSegProp(mouseX, mouseY, s.x1, s.y1, s.x2, s.y2) < tolerance) {
                     clickedLine = { start: c.start, end: c.end };
                     break;
                 }
             }
+            if (clickedLine) break;
+        }
 
-            if (!clickedLine) {
-                for (let i = 0; i < points.length; i++) {
-                    const pt = points[i];
-                    if (pt.connect && pt.parentName) {
-                        const parent = points.find(p => p.name === pt.parentName);
-                        if (!parent) continue;
-                        if (distanceToSegment(mouseX, mouseY, parent.x, parent.y, pt.x, pt.y) < tolerance) {
-                            clickedLine = { start: parent.name, end: pt.name };
-                            break;
-                        }
+        if (!clickedLine) {
+            for (let i = 0; i < points.length; i++) {
+                const pt = points[i];
+                if (pt.connect && pt.parentName) {
+                    const parent = points.find(p => p.name === pt.parentName);
+                    if (parent && distToSegProp(mouseX, mouseY, parent.x, parent.y, pt.x, pt.y) < tolerance) {
+                        clickedLine = { start: parent.name, end: pt.name };
+                        break;
                     }
                 }
             }
+        }
 
-            if (clickedLine) {
-                const existingIdx = selectedDesignLines.findIndex(l =>
-                    (l.start === clickedLine.start && l.end === clickedLine.end) ||
-                    (l.start === clickedLine.end && l.end === clickedLine.start)
-                );
-                if (existingIdx !== -1) {
-                    selectedDesignLines.splice(existingIdx, 1);
-                    currentStatusLog = `Выделение снято с линии ${clickedLine.start}-${clickedLine.end}`;
-                } else {
-                    selectedDesignLines.push(clickedLine);
-                    currentStatusLog = `Выделена линия ${clickedLine.start}-${clickedLine.end}`;
-                }
-                const subpathWin = document.getElementById('selection-control-window');
-                if (subpathWin) subpathWin.style.display = selectedDesignLines.length > 0 ? 'flex' : 'none';
-                draw();
+        if (clickedLine) {
+            const existIdx = propGradingState.currentLines.findIndex(l =>
+                (l.start === clickedLine.start && l.end === clickedLine.end) ||
+                (l.start === clickedLine.end && l.end === clickedLine.start)
+            );
+            if (existIdx !== -1) {
+                propGradingState.currentLines.splice(existIdx, 1);
+                currentStatusLog = `Участок ${clickedLine.start}–${clickedLine.end} убран из текущей зоны.`;
+            } else {
+                propGradingState.currentLines.push(clickedLine);
+                currentStatusLog = `Выделен участок ${clickedLine.start}–${clickedLine.end}. Нажмите Enter для перехода дальше.`;
+            }
+            updatePropGradingBannerUI();
+            draw();
+            return;
+        }
+    }
+
+
+
+
+      if (e.button === 0 && typeof selectLinesMode !== 'undefined' && selectLinesMode) {
+      const tolerance = 10 / zoom;
+      const distanceToSegment = (px, py, x1, y1, x2, y2) => {
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const lenSq = dx * dx + dy * dy;
+          if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+          let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+          t = Math.max(0, Math.min(1, t));
+          return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+      };
+
+      // 1. Проверяем захват усиков Безье или маркеров дуг у уже выделенных кривых
+      const selCurves = getSelectedCurvesList();
+      for (let c of selCurves) {
+          if (c.type === 'arc' && Math.hypot(c.cpX - mouseX, c.cpY - mouseY) < (12 / zoom)) {
+              draggedCurveControl = c;
+              return;
+          }
+          if (c.type === 'bezier') {
+              if (Math.hypot(c.cpX - mouseX, c.cpY - mouseY) < (11 / zoom)) {
+                  draggedHandle = 'cp1';
+                  activeHandlePoint = c;
+                  return;
+              }
+              if (Math.hypot(c.cp2X - mouseX, c.cp2Y - mouseY) < (11 / zoom)) {
+                  draggedHandle = 'cp2';
+                  activeHandlePoint = c;
+                  return;
+              }
+          }
+      }
+
+      // 2. Ищем, попал ли клик в окружность, кривую или отрезок
+      let clickedItem = null;
+      if (typeof circles !== 'undefined') {
+          for (let idx = 0; idx < circles.length; idx++) {
+              const centerNode = points.find(p => p.name === circles.at(idx).nodeName);
+              if (centerNode) {
+                  const radiusPx = circles.at(idx).radius * PIXELS_PER_CM;
+                  if (Math.abs(Math.hypot(mouseX - centerNode.x, mouseY - centerNode.y) - radiusPx) < tolerance) {
+                      clickedItem = { isCircle: true, circleIndex: idx, start: circles.at(idx).nodeName, end: circles.at(idx).nodeName };
+                      break;
+                  }
+              }
+          }
+      }
+
+      if (!clickedItem) {
+          for (let c of curves) {
+              const segs = getLineSegments(c);
+              if (!segs) continue;
+              for (let s of segs) {
+                  if (distanceToSegment(mouseX, mouseY, s.x1, s.y1, s.x2, s.y2) < tolerance) {
+                      clickedItem = { start: c.start, end: c.end };
+                      break;
+                  }
+              }
+              if (clickedItem) break;
+          }
+      }
+
+      if (!clickedItem) {
+          for (let i = 0; i < points.length; i++) {
+              const pt = points.at(i);
+              if (pt.connect && pt.parentName) {
+                  const parent = points.find(p => p.name === pt.parentName);
+                  if (parent && distanceToSegment(mouseX, mouseY, parent.x, parent.y, pt.x, pt.y) < tolerance) {
+                      clickedItem = { start: parent.name, end: pt.name };
+                      break;
+                  }
+              }
+          }
+      }
+
+      const isAlreadySelected = clickedItem && selectedDesignLines.some(l =>
+          clickedItem.isCircle
+              ? (l.isCircle && l.circleIndex === clickedItem.circleIndex)
+              : (!l.isCircle && ((l.start === clickedItem.start && l.end === clickedItem.end) || (l.start === clickedItem.end && l.end === clickedItem.start)))
+      );
+
+          const selectedPoints = getUniquePointsInSelection();
+    const hitNodeObj = selectedPoints.find(p => Math.hypot(mouseX - p.x, mouseY - p.y) < (16 / zoom));
+
+    // 2.5. Если активен режим «Отвод» — выбираем опорную точку или вращаем вокруг неё мышью
+    if (subpathPivotMode) {
+        if (hitNodeObj) {
+            subpathPivotNodeName = hitNodeObj.name;
+            subpathRotationAngleDeg = 0;
+            const slider = document.getElementById('subpath-rotation-slider');
+            const lbl = document.getElementById('lbl-subpath-rot-angle');
+            if (slider) slider.value = 0;
+            if (lbl) lbl.textContent = '0°';
+            ensureSubpathRotationControls();
+            currentStatusLog = `Опорная точка отвода установлена: ${hitNodeObj.name}. Крутите ползунок или тяните край участка мышью!`;
+            draw();
+            return;
+        }
+        if (subpathPivotNodeName && (isAlreadySelected || selectedPoints.length > 0)) {
+            const pPivot = points.find(p => p.name === subpathPivotNodeName);
+            if (pPivot && isAlreadySelected) {
+                isRotatingSubpath = true;
+                subpathRotateLastAngle = Math.atan2(mouseY - pPivot.y, mouseX - pPivot.x) * (180 / Math.PI);
                 return;
             }
         }
     }
+
+    // 3. Если кликнули на уже выделенный элемент или узел выделения — готовимся к перетаскиванию всей группы
+    if (isAlreadySelected || hitNodeObj) {
+        isDraggingSubpath = true;
+        subpathDragStartMouse = { x: mouseX, y: mouseY };
+        subpathClickCandidate = clickedItem;
+        subpathDragMoved = false;
+        return;
+    }
+
+    // 4. Если кликнули по новому элементу — добавляем его в выделение
+    if (clickedItem) {
+        selectedDesignLines.push(clickedItem);
+        const subpathWin = document.getElementById('selection-control-window');
+        if (subpathWin) {
+            subpathWin.style.display = selectedDesignLines.length > 0 ? 'flex' : 'none';
+            ensureSubpathRotationControls();
+        }
+        currentStatusLog = `Выделено элементов: ${selectedDesignLines.length}. Тяните мышью для переноса.`;
+        draw();
+        return;
+    }
+
+      // 5. Если кликнули по пустому месту — запускаем выделение прямоугольной рамкой
+      isMarqueeSelecting = true;
+      marqueeStartWorld = { x: mouseX, y: mouseY };
+      marqueeCurrentWorld = { x: mouseX, y: mouseY };
+      draw();
+      return;
+  }
+
 
        if (currentWorkScreen === 'design' && tracingActiveKey !== "none" && e.button === 0 && !window.tracingIsLocked) {
         const tX = tracingOffsetCm.x * PIXELS_PER_CM;
@@ -1797,6 +3008,18 @@ canvas.addEventListener('mousedown', (e) => {
 
     if (currentWorkScreen === 'patterns' || currentWorkScreen === 'layout') {
         if (e.button === 0) {
+                           if (currentWorkScreen === 'patterns' && typeof is3dSewingMode !== 'undefined' && is3dSewingMode) {
+                if (typeof tryStartDrag3dSeamHandle === 'function' && tryStartDrag3dSeamHandle(mouseX, mouseY)) {
+                    draw();
+                    return;
+                }
+                if (typeof handle3dSewingCanvasClick === 'function' && handle3dSewingCanvasClick(mouseX, mouseY)) {
+                    draw();
+                    return;
+                }
+            }
+
+
             let clickedInst = null;
             const activeArray = (currentWorkScreen === 'layout') ? layoutInstances : patternInstances;
             for (let i = activeArray.length - 1; i >= 0; i--) {
@@ -1882,6 +3105,44 @@ canvas.addEventListener('mousedown', (e) => {
             return;
         }
 
+               if (typeof notchCreationActive !== 'undefined' && notchCreationActive) {
+            const targetNode = points.find(pt => Math.hypot(pt.x - mouseX, pt.y - mouseY) < (15 / zoom));
+            if (targetNode) {
+                addOrToggleNotchAtNode(targetNode);
+            }
+            draw();
+            return;
+        }
+              // В режиме корректировки существующего лекала разрешаем свободно двигать любые точки (и контура, и вытачек) и усики кривых
+      if (patternCreationActive && typeof editingPatternTemplateId !== 'undefined' && editingPatternTemplateId) {
+          const targetNode = points.find(pt => Math.hypot(pt.x - mouseX, pt.y - mouseY) < (15 / zoom));
+          if (targetNode) {
+              if (window.shiftPressed) {
+                  const existIdx = selectedCreationPoints.indexOf(targetNode.name);
+                  if (existIdx === -1) selectedCreationPoints.push(targetNode.name);
+                  else if (selectedCreationPoints.length > 3) selectedCreationPoints.splice(existIdx, 1);
+                  draw();
+                  return;
+              }
+              draggedPoint = targetNode;
+              draggedCurveControl = null;
+              draggedHandle = null;
+              activeHandlePoint = null;
+              draw();
+              return;
+          }
+
+            curves.forEach(c => {
+                if (c.type === 'arc' && Math.hypot(c.cpX - mouseX, c.cpY - mouseY) < (12 / zoom)) draggedCurveControl = c;
+                if (c.type === 'bezier') {
+                    if (Math.hypot(c.cpX - mouseX, c.cpY - mouseY) < (10 / zoom)) { draggedHandle = 'cp1'; activeHandlePoint = c; }
+                    else if (Math.hypot(c.cp2X - mouseX, c.cp2Y - mouseY) < (10 / zoom)) { draggedHandle = 'cp2'; activeHandlePoint = c; }
+                }
+            });
+            draw();
+            return;
+        }
+
         if (patternCreationActive || (typeof dartCreationActive !== 'undefined' && dartCreationActive)) {
             const targetNode = points.find(pt => Math.hypot(pt.x - mouseX, pt.y - mouseY) < (15 / zoom));
             if (targetNode) {
@@ -1895,6 +3156,8 @@ canvas.addEventListener('mousedown', (e) => {
             draw();
             return;
         }
+
+
 
         if (meterToolActive) {
             let clickedNode = points.find(pt => Math.hypot(pt.x - mouseX, pt.y - mouseY) < (15 / zoom));
@@ -2065,18 +3328,44 @@ canvas.addEventListener('mousemove', (e) => {
     currentMousePos.x = (e.clientX - rect.left - cameraOffset.x) / zoom;
     currentMousePos.y = (e.clientY - rect.top - cameraOffset.y) / zoom;
 
-    if (typeof isDraggingSubpath !== 'undefined' && isDraggingSubpath) {
-        const dx = currentMousePos.x - subpathDragStartMouse.x;
-        const dy = currentMousePos.y - subpathDragStartMouse.y;
-        const targetPoints = getUniquePointsInSelection();
-        targetPoints.forEach(p => {
-            p.x += dx;
-            p.y += dy;
-        });
-        subpathDragStartMouse = { x: currentMousePos.x, y: currentMousePos.y };
-        draw();
-        return;
+      if (typeof isMarqueeSelecting !== 'undefined' && isMarqueeSelecting) {
+      marqueeCurrentWorld = { x: currentMousePos.x, y: currentMousePos.y };
+      draw();
+      return;
+  }
+if (typeof isRotatingSubpath !== 'undefined' && isRotatingSubpath && subpathPivotNodeName) {
+    const pPivot = points.find(p => p.name === subpathPivotNodeName);
+    if (pPivot) {
+        const curAng = Math.atan2(currentMousePos.y - pPivot.y, currentMousePos.x - pPivot.x) * (180 / Math.PI);
+        let delta = curAng - subpathRotateLastAngle;
+        while (delta > 180) delta -= 360;
+        while (delta < -180) delta += 360;
+        subpathRotateLastAngle = curAng;
+
+        subpathRotationAngleDeg = Math.max(-180, Math.min(180, Math.round(subpathRotationAngleDeg + delta)));
+        const slider = document.getElementById('subpath-rotation-slider');
+        const lbl = document.getElementById('lbl-subpath-rot-angle');
+        if (slider) slider.value = subpathRotationAngleDeg;
+        if (lbl) lbl.textContent = subpathRotationAngleDeg + '°';
+
+        rotateSelectedSubpathByDelta(delta);
     }
+    draw();
+    return;
+}
+
+  if (typeof isDraggingSubpath !== 'undefined' && isDraggingSubpath) {
+      const dx = currentMousePos.x - subpathDragStartMouse.x;
+      const dy = currentMousePos.y - subpathDragStartMouse.y;
+      if (Math.hypot(dx, dy) > 0.5) {
+          subpathDragMoved = true;
+          applyTransformToSelection((x, y) => ({ x: x + dx, y: y + dy }), 1.0, false);
+          subpathDragStartMouse = { x: currentMousePos.x, y: currentMousePos.y };
+      }
+      draw();
+      return;
+  }
+
 
         if (window.isRotatingTracing) {
         const tX = tracingOffsetCm.x * PIXELS_PER_CM;
@@ -2098,10 +3387,21 @@ canvas.addEventListener('mousemove', (e) => {
         draw();
         return;
     }
-
     if (currentWorkScreen === 'patterns' || currentWorkScreen === 'layout') {
+        if (currentWorkScreen === 'patterns' && typeof is3dSewingMode !== 'undefined' && is3dSewingMode) {
+            if (typeof isDragging3dSeamHandle !== 'undefined' && isDragging3dSeamHandle && typeof drag3dSeamHandleTo === 'function') {
+                drag3dSeamHandleTo(currentMousePos.x, currentMousePos.y);
+                draw();
+                return;
+            }
+            if (typeof update3dSewingHover === 'function') {
+                update3dSewingHover(currentMousePos.x, currentMousePos.y);
+            }
+        }
+
         if (isDraggingPatternInstance && selectedPatternInstance) {
             selectedPatternInstance.x = currentMousePos.x - patternDragOffset.x;
+
             selectedPatternInstance.y = currentMousePos.y - patternDragOffset.y;
             if (currentWorkScreen === 'layout') calculateNestingMetrics();
         } else if (isPanning) {
@@ -2112,33 +3412,45 @@ canvas.addEventListener('mousemove', (e) => {
         return;
     }
 
-    if (splitMode && !isPanning) {
-        hoveredLineForSplit = null;
-        const tolerance = 10 / zoom;
-        for (let i = 0; i < points.length; i++) {
-            const pt = points[i];
-            if (pt.connect && pt.parentName) {
-                const parent = points.find(p => p.name === pt.parentName);
-                if (parent) {
-                    const dx = pt.x - parent.x;
-                    const dy = pt.y - parent.y;
-                    const lenSq = dx * dx + dy * dy;
-                    let dist = Infinity;
-                    if (lenSq !== 0) {
-                        let t = ((currentMousePos.x - parent.x) * dx + (currentMousePos.y - parent.y) * dy) / lenSq;
-                        t = Math.max(0, Math.min(1, t));
-                        dist = Math.hypot(currentMousePos.x - (parent.x + t * dx), currentMousePos.y - (parent.y + t * dy));
-                    }
-                    if (dist < tolerance) {
-                        hoveredLineForSplit = { p1: parent.name, p2: pt.name };
-                        break;
-                    }
-                }
-            }
-        }
-        draw();
-        return;
-    }
+      if (splitMode && !isPanning) {
+      hoveredLineForSplit = null;
+      const tolerance = 10 / zoom;
+      const calcSegDist = (px, py, x1, y1, x2, y2) => {
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const lenSq = dx * dx + dy * dy;
+          if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+          let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+          t = Math.max(0, Math.min(1, t));
+          return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+      };
+
+      for (let i = 0; i < points.length; i++) {
+          const pt = points[i];
+          if (pt.connect && pt.parentName) {
+              const parent = points.find(p => p.name === pt.parentName);
+              if (parent && calcSegDist(currentMousePos.x, currentMousePos.y, parent.x, parent.y, pt.x, pt.y) < tolerance) {
+                  hoveredLineForSplit = { p1: parent.name, p2: pt.name };
+                  break;
+              }
+          }
+      }
+
+      if (!hoveredLineForSplit && typeof curves !== 'undefined') {
+          for (let c of curves) {
+              if (c.type === 'line') {
+                  const p1 = points.find(p => p.name === c.start);
+                  const p2 = points.find(p => p.name === c.end);
+                  if (p1 && p2 && calcSegDist(currentMousePos.x, currentMousePos.y, p1.x, p1.y, p2.x, p2.y) < tolerance) {
+                      hoveredLineForSplit = { p1: p1.name, p2: p2.name };
+                      break;
+                  }
+              }
+          }
+      }
+      draw();
+      return;
+  }
 
      if (deleteMode) {
      hoveredPointForDelete = points.find(pt => Math.hypot(pt.x - currentMousePos.x, pt.y - currentMousePos.y) < (15 / zoom));
@@ -2243,11 +3555,85 @@ canvas.addEventListener('mousemove', (e) => {
     draw();
 });
 
-window.addEventListener('mouseup', () => {
-    if (typeof isDraggingSubpath !== 'undefined' && isDraggingSubpath) {
-        isDraggingSubpath = false;
-        currentStatusLog = "Новое положение участка успешно зафиксировано на чертеже.";
+window.addEventListener('mouseup', (e) => {
+        if (typeof finishDrag3dSeamHandle === 'function') finishDrag3dSeamHandle();
+
+      if (typeof isMarqueeSelecting !== 'undefined' && isMarqueeSelecting) {
+      isMarqueeSelecting = false;
+      const minX = Math.min(marqueeStartWorld.x, marqueeCurrentWorld.x);
+      const maxX = Math.max(marqueeStartWorld.x, marqueeCurrentWorld.x);
+      const minY = Math.min(marqueeStartWorld.y, marqueeCurrentWorld.y);
+      const maxY = Math.max(marqueeStartWorld.y, marqueeCurrentWorld.y);
+
+      if (maxX - minX > 5 || maxY - minY > 5) {
+          const inBox = (x, y) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+          const addUniqueLine = (item) => {
+              const exists = selectedDesignLines.some(l =>
+                  item.isCircle
+                      ? (l.isCircle && l.circleIndex === item.circleIndex)
+                      : (!l.isCircle && ((l.start === item.start && l.end === item.end) || (l.start === item.end && l.end === item.start)))
+              );
+              if (!exists) selectedDesignLines.push(item);
+          };
+
+          points.forEach(pt => {
+              if (pt.connect && pt.parentName) {
+                  const parent = points.find(p => p.name === pt.parentName);
+                  if (parent && (inBox(pt.x, pt.y) || inBox(parent.x, parent.y))) {
+                      addUniqueLine({ start: parent.name, end: pt.name });
+                  }
+              }
+          });
+          curves.forEach(c => {
+              const pS = points.find(p => p.name === c.start);
+              const pE = points.find(p => p.name === c.end);
+              if (pS && pE && (inBox(pS.x, pS.y) || inBox(pE.x, pE.y))) {
+                  addUniqueLine({ start: c.start, end: c.end });
+              }
+          });
+          if (typeof circles !== 'undefined') {
+              circles.forEach((circ, idx) => {
+                  const cNode = points.find(p => p.name === circ.nodeName);
+                  if (cNode && inBox(cNode.x, cNode.y)) {
+                      addUniqueLine({ isCircle: true, circleIndex: idx, start: circ.nodeName, end: circ.nodeName });
+                  }
+              });
+          }
+                  const subpathWin = document.getElementById('selection-control-window');
+        if (subpathWin) {
+            subpathWin.style.display = selectedDesignLines.length > 0 ? 'flex' : 'none';
+            ensureSubpathRotationControls();
+        }
+        currentStatusLog = `Рамкой выделено элементов: ${selectedDesignLines.length}.`;
     }
+}
+
+if (typeof isRotatingSubpath !== 'undefined' && isRotatingSubpath) {
+    isRotatingSubpath = false;
+    currentStatusLog = `Отвод выполнен на угол ${subpathRotationAngleDeg}° вокруг точки ${subpathPivotNodeName || 'центра'}.`;
+}
+
+if (typeof isDraggingSubpath !== 'undefined' && isDraggingSubpath) {
+
+      isDraggingSubpath = false;
+      // Если мышь не двигалась — одиночный клик по уже выделенному элементу снимает с него выделение
+      if (!subpathDragMoved && subpathClickCandidate) {
+          const idx = selectedDesignLines.findIndex(l =>
+              subpathClickCandidate.isCircle
+                  ? (l.isCircle && l.circleIndex === subpathClickCandidate.circleIndex)
+                  : (!l.isCircle && ((l.start === subpathClickCandidate.start && l.end === subpathClickCandidate.end) || (l.start === subpathClickCandidate.end && l.end === subpathClickCandidate.start)))
+          );
+          if (idx !== -1) selectedDesignLines.splice(idx, 1);
+          const subpathWin = document.getElementById('selection-control-window');
+          if (subpathWin) subpathWin.style.display = selectedDesignLines.length > 0 ? 'flex' : 'none';
+          currentStatusLog = `Выделение снято (осталось элементов: ${selectedDesignLines.length}).`;
+      } else if (subpathDragMoved) {
+          currentStatusLog = "Новое положение выделенного участка зафиксировано.";
+      }
+      subpathClickCandidate = null;
+      subpathDragMoved = false;
+  }
+
     window.isDraggingTracing = false;
     window.isRotatingTracing = false;
     draggedPoint = null;
@@ -2277,6 +3663,21 @@ canvas.addEventListener('wheel', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
+        if ((e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') && currentWorkScreen === 'patterns' && typeof is3dSewingMode !== 'undefined' && is3dSewingMode) {
+           
+
+            if (typeof matchHoveredSeamSideLengthWithShift === 'function' && matchHoveredSeamSideLengthWithShift()) {
+            draw();
+            return;
+        }
+    }
+    if ((e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') && !e.repeat && currentWorkScreen === 'patterns' && typeof is3dSewingMode !== 'undefined' && is3dSewingMode) {
+        if (typeof flipActiveOrHovered3dSeamWithCtrl === 'function' && flipActiveOrHovered3dSeamWithCtrl()) {
+            draw();
+            return;
+        }
+    }
+
     if ((e.code === 'KeyQ' || e.key.toLowerCase() === 'q' || e.key.toLowerCase() === 'й') && document.activeElement.tagName !== 'INPUT') {
         e.preventDefault();
         toggleSplitMode();
@@ -2291,6 +3692,18 @@ window.addEventListener('keydown', (e) => {
 
 
     const modal = document.getElementById('modal-overlay');
+        const clearAllModal = document.getElementById('clear-all-confirm-overlay');
+    if (clearAllModal && clearAllModal.style.display === 'flex') {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            closeClearAllConfirmModal(true);
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeClearAllConfirmModal(false);
+        }
+        return;
+    }
+
     const delModal = document.getElementById('delete-node-overlay');
         const helpModal = document.getElementById('help-modal-overlay') || document.getElementById('help-overlay');
 
@@ -2325,25 +3738,63 @@ window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') { e.preventDefault(); closePatternParamsModal(false); }
         return;
     }
+    if (typeof propGradingState !== 'undefined' && propGradingState.active) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            advancePropGradingStep();
+            return;
+        }
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            cancelPropGradingMarking();
+            return;
+        }
+    }
 
-    if (isProjectingContour && e.key === 'Enter') {
+
+
+    if (typeof notchCreationActive !== 'undefined' && notchCreationActive && e.key === 'Enter') {
         e.preventDefault();
-        let targetPoint = null;
-        let minD = Infinity;
-        points.forEach(pt => {
-            if (pt.connect && pt.parentName) {
-                const parent = points.find(p => p.name === pt.parentName);
-                if (parent) {
-                    let midX = (parent.x + pt.x) / 2;
-                    let midY = (parent.y + pt.y) / 2;
-                    let d = Math.hypot(midX - currentMousePos.x, midY - currentMousePos.y);
-                    if (d < minD) { minD = d; targetPoint = pt; }
-                }
-            }
-        });
-        if (targetPoint && minD < (100 / zoom)) {
-            const pStart = points.find(p => p.name === targetPoint.parentName);
-            const pEnd = targetPoint;
+        finalizeNotchCreation();
+        return;
+    }
+
+
+
+      if (isProjectingContour && e.key === 'Enter') {
+      e.preventDefault();
+      let foundPair = null;
+      let minD = Infinity;
+
+      points.forEach(pt => {
+          if (pt.connect && pt.parentName) {
+              const parent = points.find(p => p.name === pt.parentName);
+              if (parent) {
+                  const midX = (parent.x + pt.x) / 2;
+                  const midY = (parent.y + pt.y) / 2;
+                  const d = Math.hypot(midX - currentMousePos.x, midY - currentMousePos.y);
+                  if (d < minD) { minD = d; foundPair = { pStart: parent, pEnd: pt }; }
+              }
+          }
+      });
+
+      curves.forEach(c => {
+          if (c.type === 'line') {
+              const pA = points.find(p => p.name === c.start);
+              const pB = points.find(p => p.name === c.end);
+              if (pA && pB) {
+                  const midX = (pA.x + pB.x) / 2;
+                  const midY = (pA.y + pB.y) / 2;
+                  const d = Math.hypot(midX - currentMousePos.x, midY - currentMousePos.y);
+                  if (d < minD) { minD = d; foundPair = { pStart: pA, pEnd: pB }; }
+              }
+          }
+      });
+
+      if (foundPair && minD < (100 / zoom)) {
+          const pStart = foundPair.pStart;
+          const pEnd = foundPair.pEnd;
+
             const drawDx = pEnd.x - pStart.x;
             const drawDy = pEnd.y - pStart.y;
             const targetDist = Math.hypot(drawDx, drawDy);
@@ -2436,6 +3887,13 @@ window.addEventListener('keydown', (e) => {
 
     if (e.code === 'KeyZ' || e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'я') {
         e.preventDefault();
+                if (typeof notchCreationActive !== 'undefined' && notchCreationActive && activeTemplateForNotch && activeTemplateForNotch.notches && activeTemplateForNotch.notches.length > 0) {
+            const poppedNotch = activeTemplateForNotch.notches.pop();
+            currentStatusLog = `Отмена надсечки в точке ${poppedNotch.nodeName || ''}.`;
+            draw();
+            return;
+        }
+
         if (patternCreationActive && selectedCreationPoints.length > 0) {
             const popped = selectedCreationPoints.pop();
             currentStatusLog = "Обход лекала: точка " + popped + " удалена.";
@@ -2879,6 +4337,20 @@ function closeGradingModal(isConfirm) {
             grainAngle: originalTpl.grainAngle,
             darts: scaledDarts,
             pivotCenter: { ...originalTpl.pivotCenter },
+                    notches: originalTpl.notches ? originalTpl.notches.map(n => ({
+                x: n.x * scaleFactor,
+                y: n.y * scaleFactor,
+                nx: n.nx,
+                ny: n.ny,
+                nodeName: n.nodeName
+            })) : [],
+                        foldEdge: originalTpl.foldEdge ? {
+                p1: { x: originalTpl.foldEdge.p1.x * scaleFactor, y: originalTpl.foldEdge.p1.y * scaleFactor },
+                p2: { x: originalTpl.foldEdge.p2.x * scaleFactor, y: originalTpl.foldEdge.p2.y * scaleFactor }
+            } : null,
+
+
+
             requirePhysicalMirrorPair: originalTpl.requirePhysicalMirrorPair || false,
             isGradedSize: true,
             gradeGroupId: originalTpl.id
@@ -2901,6 +4373,786 @@ function closeGradingModal(isConfirm) {
     currentStatusLog = `Линейная градация выполнена: построены ${summary}.`;
     draw();
 }
+// =========================================================================
+// ПРОПОРЦИОНАЛЬНО-РАСЧЁТНАЯ ГРАДАЦИЯ ПО МЕТОДИКЕ ЦОТШЛ
+// =========================================================================
+
+const PROP_GRADING_SCENARIOS = {
+
+
+           shoulder_bodice: {
+        title: 'Плечевое изделие',
+        symmetricAxis: false,
+        steps: [
+            { id: 'center_axis', prompt: 'Выделите линию середины (неподвижная ось)', defaultDx: 0.0, defaultDy: 0.0, isBaseAxis: true },
+            { id: 'neckline', prompt: 'Выделите горловину', defaultDx: 0.2, defaultDy: -0.2 },
+            { id: 'shoulder', prompt: 'Выделите плечевой срез', defaultDx: 0.5, defaultDy: -0.3 },
+            { id: 'armhole', prompt: 'Выделите пройму', defaultDx: 0.8, defaultDy: 0.2 },
+            { id: 'side', prompt: 'Выделите боковой срез', defaultDx: 1.0, defaultDy: 0.2 },
+            { id: 'hem', prompt: 'Выделите линию низа', defaultDx: 0.8, defaultDy: 0.5 }
+        ]
+    },
+
+    
+        set_in_sleeve: {
+        title: 'Втачной рукав',
+        symmetricAxis: true,
+        steps: [
+            { id: 'center_axis', prompt: 'Выделите вертикаль оката / ось рукава (Enter для авто-центра)', defaultDx: 0.0, defaultDy: 0.0, isBaseAxis: true },
+            { id: 'cap_top', prompt: 'Выделите окат', defaultDx: 0.2, defaultDy: -0.3 },
+            { id: 'front_seam', prompt: 'Выделите передний срез', defaultDx: 0.6, defaultDy: 0.1 },
+            { id: 'elbow_seam', prompt: 'Выделите локтевой срез', defaultDx: 0.6, defaultDy: 0.1 },
+            { id: 'sleeve_hem', prompt: 'Выделите линию низа рукава', defaultDx: 0.4, defaultDy: 0.4 }
+        ]
+    },
+    skirt: {
+        title: 'Юбка',
+        symmetricAxis: false,
+        steps: [
+            { id: 'center_axis', prompt: 'Выделите линию середины юбки (неподвижная ось)', defaultDx: 0.0, defaultDy: 0.0, isBaseAxis: true },
+            { id: 'waist', prompt: 'Выделите верхний срез', defaultDx: 0.8, defaultDy: -0.2 },
+            { id: 'darts', prompt: 'Выделите стороны вытачек', defaultDx: 0.4, defaultDy: 0.0 },
+            { id: 'side', prompt: 'Выделите боковой срез', defaultDx: 1.0, defaultDy: 0.1 },
+            { id: 'hem', prompt: 'Выделите срез низа юбки', defaultDx: 1.0, defaultDy: 0.5 }
+        ]
+    },
+    trousers: {
+        title: 'Брюки',
+        symmetricAxis: true,
+        steps: [
+            { id: 'center_axis', prompt: 'Выделите линию середины (неподвижная ось, или Enter)', defaultDx: 0.0, defaultDy: 0.0, isBaseAxis: true },
+            { id: 'waist', prompt: 'Выделите верхний срез', defaultDx: 0.7, defaultDy: -0.3 },
+            { id: 'seat_bow', prompt: 'Выделите средний срез', defaultDx: 0.5, defaultDy: -0.2 },
+            { id: 'inseam', prompt: 'Выделите шаговый срез', defaultDx: 0.6, defaultDy: 0.2 },
+            { id: 'side', prompt: 'Выделите боковой срез', defaultDx: 0.7, defaultDy: 0.2 },
+            { id: 'hem', prompt: 'Выделите срез низа брюк', defaultDx: 0.3, defaultDy: 0.6 }
+        ]
+    },
+
+        collar: {
+        title: 'Воротник',
+        symmetricAxis: false,
+        steps: [
+            { id: 'center_axis', prompt: 'Выделите линию середины воротника (неподвижная ось)', defaultDx: 0.0, defaultDy: 0.0, isBaseAxis: true },
+            { id: 'neck_edge', prompt: 'Выделите линию втачивания в горловину', defaultDx: 0.3, defaultDy: 0.0 },
+            { id: 'collar_end', prompt: 'Выделите уступ воротника', defaultDx: 0.4, defaultDy: -0.1 },
+            { id: 'fall_edge', prompt: 'Выделите линию отлёта воротника', defaultDx: 0.4, defaultDy: -0.2 }
+        ]
+    }
+
+};
+
+let propGradingState = {
+    active: false,
+    scenarioKey: 'shoulder_bodice',
+    stepIndex: 0,
+    targetInstanceId: null,
+    targetTemplateId: null,
+    currentLines: [],
+    completedZones: []
+};
+
+function openProportionalGradingScenarioModal() {
+    if (!selectedPatternInstance) {
+        currentStatusLog = "Сначала выберите деталь кликом мыши на листе «Лекала»!";
+        draw();
+        return;
+    }
+    const tpl = patternTemplates.find(t => t.id === selectedPatternInstance.templateId);
+    if (!tpl) return;
+
+    propGradingState.targetInstanceId = selectedPatternInstance.id;
+    propGradingState.targetTemplateId = tpl.id;
+
+    const infoEl = document.getElementById('prop-grading-selected-piece');
+    if (infoEl) infoEl.innerHTML = `Выбранная деталь: <b>${tpl.name}</b>`;
+
+    document.getElementById('prop-grading-scenario-overlay').style.display = 'flex';
+}
+
+function closePropGradingScenarioModal() {
+    document.getElementById('prop-grading-scenario-overlay').style.display = 'none';
+}
+
+function startPropGradingMarking() {
+    const scenarioKey = document.getElementById('prop-grading-scenario-select')?.value || 'shoulder_bodice';
+    const scenario = PROP_GRADING_SCENARIOS[scenarioKey];
+    if (!scenario) return;
+
+    closePropGradingScenarioModal();
+
+    switchWorkScreen('design');
+    if (deleteMode) toggleDeleteMode();
+    if (splitMode) toggleSplitMode();
+    if (meterToolActive) toggleMeterTool();
+    if (intersectionToolActive) toggleIntersectionTool();
+    if (typeof selectLinesMode !== 'undefined' && selectLinesMode) toggleSelectLinesMode();
+    setDrawMode('none');
+
+    propGradingState.active = true;
+    propGradingState.scenarioKey = scenarioKey;
+    propGradingState.stepIndex = 0;
+    propGradingState.currentLines = [];
+    propGradingState.completedZones = [];
+
+    updatePropGradingBannerUI();
+    const banner = document.getElementById('prop-grading-step-banner');
+    if (banner) banner.style.display = 'flex';
+    currentStatusLog = `Расчётная градация (ЦОТШЛ): ${scenario.steps[0].prompt}. Выделите линии и нажмите Enter.`;
+    draw();
+}
+
+function updatePropGradingBannerUI() {
+    const scenario = PROP_GRADING_SCENARIOS[propGradingState.scenarioKey];
+    if (!scenario) return;
+    const step = scenario.steps[propGradingState.stepIndex];
+    if (!step) return;
+
+    const counterEl = document.getElementById('prop-grading-step-counter');
+    const titleEl = document.getElementById('prop-grading-step-title');
+    const countEl = document.getElementById('prop-grading-step-count');
+
+    if (counterEl) counterEl.textContent = `Шаг ${propGradingState.stepIndex + 1} из ${scenario.steps.length} (${scenario.title})`;
+    if (titleEl) titleEl.textContent = step.prompt;
+    if (countEl) countEl.textContent = `Выделено элементов: ${propGradingState.currentLines.length}`;
+}
+
+function advancePropGradingStep() {
+    if (!propGradingState.active) return;
+    const scenario = PROP_GRADING_SCENARIOS[propGradingState.scenarioKey];
+    const step = scenario.steps[propGradingState.stepIndex];
+    if (propGradingState.currentLines.length > 0) {
+        propGradingState.completedZones.push({
+            id: step.id,
+            title: step.prompt.replace(/^Выделите\s+/i, ''),
+            lines: propGradingState.currentLines.slice(),
+            dxCm: step.defaultDx,
+            dyCm: step.defaultDy,
+            isBaseAxis: Boolean(step.isBaseAxis)
+        });
+    }
+
+    propGradingState.currentLines = [];
+    propGradingState.stepIndex++;
+
+    if (propGradingState.stepIndex < scenario.steps.length) {
+        const nextStep = scenario.steps[propGradingState.stepIndex];
+        updatePropGradingBannerUI();
+        currentStatusLog = `Расчётная градация (ЦОТШЛ): ${nextStep.prompt} (или Enter для пропуска).`;
+        draw();
+        return;
+    }
+
+    propGradingState.active = false;
+    const banner = document.getElementById('prop-grading-step-banner');
+    if (banner) banner.style.display = 'none';
+
+    switchWorkScreen('patterns');
+    const restoredInst = patternInstances.find(i => i.id === propGradingState.targetInstanceId)
+        || patternInstances.find(i => i.templateId === propGradingState.targetTemplateId);
+    if (restoredInst) selectedPatternInstance = restoredInst;
+
+    openPropGradingResultModal();
+    draw();
+}
+
+function cancelPropGradingMarking() {
+    propGradingState.active = false;
+    propGradingState.currentLines = [];
+    propGradingState.completedZones = [];
+    const banner = document.getElementById('prop-grading-step-banner');
+    if (banner) banner.style.display = 'none';
+    currentStatusLog = "Расчётная градация отменена.";
+    draw();
+}
+
+function openPropGradingResultModal() {
+    const tpl = patternTemplates.find(t => t.id === propGradingState.targetTemplateId);
+    if (!tpl) return;
+
+    document.getElementById('prop-grading-result-info').innerHTML = `Базовая деталь: <b>${tpl.name}</b> • Размечено зон: <b>${propGradingState.completedZones.length}</b>`;
+
+    const sizeMatch = String(tpl.sizes || "").match(/\d{2}/);
+    const detectedBaseSize = sizeMatch ? parseInt(sizeMatch[0], 10) : 44;
+    document.getElementById('prop-grading-base-size').value = detectedBaseSize;
+
+    document.querySelectorAll('.prop-grade-size-cb').forEach(cb => { cb.checked = false; });
+    document.getElementById('prop-grading-custom-sizes').value = "";
+
+    const zonesContainer = document.getElementById('prop-grading-zones-table');
+    zonesContainer.innerHTML = '';
+
+    if (propGradingState.completedZones.length === 0) {
+        zonesContainer.innerHTML = '<div style="font-size: 11px; color: #888; text-align: center;">Ни один участок не был выделен (все шаги пропущены).</div>';
+    } else {
+        propGradingState.completedZones.forEach((zone, idx) => {
+            const labelTitle = zone.title.charAt(0).toUpperCase() + zone.title.slice(1);
+            const row = document.createElement('div');
+            row.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #4a2c38;';
+            row.innerHTML = `
+                <span style="flex: 1; font-weight: bold;">${labelTitle} (${zone.lines.length} отр.)</span>
+                <label style="display: flex; align-items: center; gap: 3px;">dX:
+                    <input type="number" step="0.1" class="prop-zone-dx" data-zone-idx="${idx}" value="${zone.dxCm}" style="width: 54px; padding: 2px 4px; text-align: center;">
+                </label>
+                <label style="display: flex; align-items: center; gap: 3px;">dY:
+                    <input type="number" step="0.1" class="prop-zone-dy" data-zone-idx="${idx}" value="${zone.dyCm}" style="width: 54px; padding: 2px 4px; text-align: center;">
+                </label>
+            `;
+            zonesContainer.appendChild(row);
+        });
+    }
+
+    updatePropGradingPreview();
+    document.getElementById('prop-grading-result-overlay').style.display = 'flex';
+}
+
+function getSelectedPropGradingSizes(baseSize) {
+    const sizesSet = new Set();
+    document.querySelectorAll('.prop-grade-size-cb:checked').forEach(cb => {
+        const val = parseFloat(cb.value);
+        if (!isNaN(val) && val > 0 && val !== baseSize) sizesSet.add(val);
+    });
+    const customRaw = document.getElementById('prop-grading-custom-sizes')?.value || "";
+    customRaw.split(/[,;\s]+/).forEach(token => {
+        const val = parseFloat(token.replace(',', '.'));
+        if (!isNaN(val) && val >= 20 && val <= 100 && val !== baseSize) {
+            sizesSet.add(val);
+        }
+    });
+    return Array.from(sizesSet).sort((a, b) => a - b);
+}
+
+function updatePropGradingPreview() {
+    const baseSize = parseFloat(document.getElementById('prop-grading-base-size')?.value) || 44;
+    const targets = getSelectedPropGradingSizes(baseSize);
+    const previewEl = document.getElementById('prop-grading-preview');
+    if (!previewEl) return;
+
+    if (targets.length === 0) {
+        previewEl.innerHTML = `Базовый размер: <b>${baseSize}</b>. Отметьте размеры для построения размноженного ряда по таблицам ЦОТШЛ.`;
+        return;
+    }
+
+    const items = targets.map(t => {
+        const stepsCount = (t - baseSize) / 2;
+        const sign = stepsCount > 0 ? '+' : '';
+        return `• Размер <b>${t}</b>: ${sign}${stepsCount} шаг(а) от базового`;
+    });
+    previewEl.innerHTML = items.join('<br>');
+}
+
+// =========================================================================
+// СКЕЛЕТНАЯ ГРАДАЦИЯ ЦОТШЛ С АФФИННЫМ СОХРАНЕНИЕМ ФОРМЫ КРИВЫХ
+// =========================================================================
+
+function extractSkeletonVertexIndices(poly) {
+    const n = poly.length;
+    if (n <= 4) return poly.map((_, i) => i);
+
+    const keyIndices = [];
+    for (let i = 0; i < n; i++) {
+        const pPrev = poly[(i - 1 + n) % n];
+        const pCurr = poly[i];
+        const pNext = poly[(i + 1) % n];
+
+        const v1x = pCurr.x - pPrev.x, v1y = pCurr.y - pPrev.y;
+        const v2x = pNext.x - pCurr.x, v2y = pNext.y - pCurr.y;
+        const l1 = Math.hypot(v1x, v1y);
+        const l2 = Math.hypot(v2x, v2y);
+
+        if (l1 < 1e-4 || l2 < 1e-4) continue;
+
+        const cosA = (v1x * v2x + v1y * v2y) / (l1 * l2);
+        if (cosA < 0.96 || l1 > 25 || l2 > 25) {
+            keyIndices.push(i);
+        }
+    }
+    return keyIndices.length >= 3 ? keyIndices : poly.map((_, i) => i);
+}
+
+function distPointToPolylineSegments(pt, polyPts) {
+    if (!polyPts || polyPts.length === 0) return Infinity;
+    if (polyPts.length === 1) return Math.hypot(pt.x - polyPts[0].x, pt.y - polyPts[0].y);
+
+    let minD = Infinity;
+    for (let i = 1; i < polyPts.length; i++) {
+        const a = polyPts[i - 1];
+        const b = polyPts[i];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        let d;
+        if (l2 < 1e-8) {
+            d = Math.hypot(pt.x - a.x, pt.y - a.y);
+        } else {
+            const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / l2));
+            d = Math.hypot(pt.x - (a.x + t * dx), pt.y - (a.y + t * dy));
+        }
+        if (d < minD) minD = d;
+    }
+    return minD;
+}
+
+function buildZoneLocalAnchors(tpl, zones) {
+    const center = tpl.pivotCenter || { x: 0, y: 0 };
+    const mirrorOX = Boolean(tpl.mirrorOX);
+    const mirrorOY = Boolean(tpl.mirrorOY);
+
+    const toLocal = (wx, wy) => {
+        let lx = wx - center.x;
+        let ly = wy - center.y;
+        if (mirrorOX) ly = -ly;
+        if (mirrorOY) lx = -lx;
+        return { x: lx, y: ly };
+    };
+
+    const scenarioObj = PROP_GRADING_SCENARIOS[propGradingState.scenarioKey] || {};
+    const isSymmetricPiece = Boolean(scenarioObj.symmetricAxis);
+
+    let lateralSumX = 0;
+    let lateralCount = 0;
+    zones.forEach(z => {
+        if (z.id === 'side' || z.id === 'armhole' || z.id === 'collar_end') {
+            z.lines.forEach(l => {
+                [l.start, l.end].forEach(nName => {
+                    const p = points.find(pt => pt.name === nName);
+                    if (p) {
+                        lateralSumX += toLocal(p.x, p.y).x;
+                        lateralCount++;
+                    }
+                });
+            });
+        }
+    });
+    const expandSignX = (lateralCount > 0 && lateralSumX < 0) ? -1 : 1;
+
+    let localFoldAxis = null;
+    if (tpl.unfoldedFromAxis && tpl.unfoldedFromAxis.p1 && tpl.unfoldedFromAxis.p2) {
+        localFoldAxis = {
+            p1: toLocal(tpl.unfoldedFromAxis.p1.x, tpl.unfoldedFromAxis.p1.y),
+            p2: toLocal(tpl.unfoldedFromAxis.p2.x, tpl.unfoldedFromAxis.p2.y)
+        };
+    }
+
+    // Ищем явно отмеченную пользователем исходную ось (линию середины / полузаноса)
+    let explicitAxisX = null;
+    const baseAxisZone = zones.find(z => z.isBaseAxis || z.id === 'center_axis');
+    if (baseAxisZone && baseAxisZone.lines.length > 0) {
+        let axSum = 0, axCnt = 0;
+        baseAxisZone.lines.forEach(l => {
+            [l.start, l.end].forEach(nName => {
+                const p = points.find(pt => pt.name === nName);
+                if (p) {
+                    axSum += toLocal(p.x, p.y).x;
+                    axCnt++;
+                }
+            });
+        });
+        if (axCnt > 0) explicitAxisX = axSum / axCnt;
+    }
+
+    let minX = Infinity, maxX = -Infinity;
+    tpl.points.forEach(p => {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+    });
+
+    const baseLineX = localFoldAxis
+        ? ((localFoldAxis.p1.x + localFoldAxis.p2.x) * 0.5)
+        : (explicitAxisX !== null
+            ? explicitAxisX
+            : (isSymmetricPiece ? ((minX + maxX) * 0.5) : ((expandSignX < 0) ? maxX : minX)));
+
+    const reflectLocalByFoldAxis = (pt) => {
+        if (!localFoldAxis) return { ...pt };
+        const ax = localFoldAxis.p2.x - localFoldAxis.p1.x;
+        const ay = localFoldAxis.p2.y - localFoldAxis.p1.y;
+        const aLenSq = ax * ax + ay * ay || 1;
+        const t = ((pt.x - localFoldAxis.p1.x) * ax + (pt.y - localFoldAxis.p1.y) * ay) / aLenSq;
+        const projX = localFoldAxis.p1.x + t * ax;
+        const projY = localFoldAxis.p1.y + t * ay;
+        return { x: 2 * projX - pt.x, y: 2 * projY - pt.y };
+    };
+
+    const zoneModels = [];
+    zones.forEach(zone => {
+        if (zone.isBaseAxis || zone.id === 'center_axis') return;
+
+        const polylines = [];
+        zone.lines.forEach(l => {
+            const segPts = [];
+            const c = curves.find(curve =>
+                (curve.start === l.start && curve.end === l.end) ||
+                (curve.start === l.end && curve.end === l.start)
+            );
+            if (c && typeof getLineSegments === 'function') {
+                const segs = getLineSegments(c);
+                if (segs && segs.length > 0) {
+                    segPts.push(toLocal(segs[0].x1, segs[0].y1));
+                    segs.forEach(s => segPts.push(toLocal(s.x2, s.y2)));
+                    polylines.push(segPts);
+                    return;
+                }
+            }
+            const p1 = points.find(p => p.name === l.start);
+            const p2 = points.find(p => p.name === l.end);
+            if (p1) segPts.push(toLocal(p1.x, p1.y));
+            if (p2) segPts.push(toLocal(p2.x, p2.y));
+            if (segPts.length > 0) polylines.push(segPts);
+        });
+
+        if (polylines.length === 0) return;
+
+        let zoneSignX = expandSignX;
+        if (isSymmetricPiece && !localFoldAxis) {
+            const flatPts = polylines.flat();
+            const avgZoneX = flatPts.reduce((acc, p) => acc + p.x, 0) / flatPts.length;
+            zoneSignX = avgZoneX < baseLineX ? -1 : 1;
+        }
+
+        zoneModels.push({
+            id: zone.id,
+            polylines,
+            dxPx: zone.dxCm * zoneSignX * PIXELS_PER_CM,
+            dyPx: zone.dyCm * PIXELS_PER_CM
+        });
+
+        if (localFoldAxis) {
+            const mirroredPolylines = polylines.map(poly => poly.map(reflectLocalByFoldAxis));
+            zoneModels.push({
+                id: zone.id + '_mirrored',
+                polylines: mirroredPolylines,
+                dxPx: -zone.dxCm * expandSignX * PIXELS_PER_CM,
+                dyPx: zone.dyCm * PIXELS_PER_CM
+            });
+        }
+    });
+
+    return { baseLineX, expandSignX, localFoldAxis, zoneModels };
+}
+
+function computeSkeletonNodeShift(pt, gradingModel, stepMultiplier) {
+    if (!gradingModel || stepMultiplier === 0) return { dx: 0, dy: 0 };
+    const { baseLineX, localFoldAxis, zoneModels } = gradingModel;
+    if (!zoneModels || zoneModels.length === 0) return { dx: 0, dy: 0 };
+
+    const axisTolPx = 0.15 * PIXELS_PER_CM;
+    const hitTolPx = 0.35 * PIXELS_PER_CM;
+
+    let isOnBaseLine = Math.abs(pt.x - baseLineX) < axisTolPx;
+    if (localFoldAxis) {
+        const ax = localFoldAxis.p2.x - localFoldAxis.p1.x;
+        const ay = localFoldAxis.p2.y - localFoldAxis.p1.y;
+        const aLen = Math.hypot(ax, ay) || 1;
+        const distToAxis = Math.abs((pt.x - localFoldAxis.p1.x) * ay - (pt.y - localFoldAxis.p1.y) * ax) / aLen;
+        if (distToAxis < axisTolPx) isOnBaseLine = true;
+    }
+
+    const matchedZones = [];
+    zoneModels.forEach(zm => {
+        let minDist = Infinity;
+        for (let poly of zm.polylines) {
+            const d = distPointToPolylineSegments(pt, poly);
+            if (d < minDist) minDist = d;
+        }
+        if (minDist < hitTolPx) {
+            matchedZones.push(zm);
+        }
+    });
+
+    if (matchedZones.length > 0) {
+        let bestDx = 0;
+        let bestDy = 0;
+
+        // На стыке двух срезов (например, горловина+плечо или бок+низ) берём максимальное смещение по каждой оси
+        matchedZones.forEach(zm => {
+            if (Math.abs(zm.dxPx) > Math.abs(bestDx)) bestDx = zm.dxPx;
+            if (Math.abs(zm.dyPx) > Math.abs(bestDy)) bestDy = zm.dyPx;
+        });
+
+        return {
+            dx: (isOnBaseLine ? 0 : bestDx) * stepMultiplier,
+            dy: bestDy * stepMultiplier
+        };
+    }
+
+    let wSum = 0, sumDx = 0, sumDy = 0;
+    zoneModels.forEach(zm => {
+        let minDist = Infinity;
+        for (let poly of zm.polylines) {
+            const d = distPointToPolylineSegments(pt, poly);
+            if (d < minDist) minDist = d;
+        }
+        const dSafe = Math.max(minDist, 1.0);
+        const w = 1.0 / (dSafe * dSafe);
+        wSum += w;
+        sumDx += zm.dxPx * w;
+        sumDy += zm.dyPx * w;
+    });
+
+    return {
+        dx: (isOnBaseLine ? 0 : (sumDx / wSum)) * stepMultiplier,
+        dy: (sumDy / wSum) * stepMultiplier
+    };
+}
+
+function transformCurveSegmentAffine(ptsSegment, oldA, oldB, newA, newB) {
+    const oldDx = oldB.x - oldA.x;
+    const oldDy = oldB.y - oldA.y;
+    const oldLenSq = oldDx * oldDx + oldDy * oldDy;
+
+    const newDx = newB.x - newA.x;
+    const newDy = newB.y - newA.y;
+
+    if (oldLenSq < 1e-6) {
+        const shiftX = newA.x - oldA.x;
+        const shiftY = newA.y - oldA.y;
+        return ptsSegment.map(p => ({ x: p.x + shiftX, y: p.y + shiftY }));
+    }
+
+    const oldLen = Math.sqrt(oldLenSq);
+    const newLen = Math.hypot(newDx, newDy);
+    const scaleRatio = newLen / oldLen;
+
+    const uxOld = oldDx / oldLen, uyOld = oldDy / oldLen;
+    const nxOld = -uyOld, nyOld = uxOld;
+
+    const uxNew = newLen > 1e-6 ? (newDx / newLen) : uxOld;
+    const uyNew = newLen > 1e-6 ? (newDy / newLen) : uyOld;
+    const nxNew = -uyNew, nyNew = uxNew;
+
+    return ptsSegment.map(p => {
+        const rx = p.x - oldA.x;
+        const ry = p.y - oldA.y;
+        const u = (rx * uxOld + ry * uyOld) / oldLen;
+        const v = (rx * nxOld + ry * nyOld);
+
+        const scaledV = v * scaleRatio;
+        return {
+            x: newA.x + u * newDx + scaledV * nxNew,
+            y: newA.y + u * newDy + scaledV * nyNew
+        };
+    });
+}
+
+function gradePolygonWithSmoothCurves(poly, gradingModel, stepMultiplier) {
+    const n = poly.length;
+    if (n < 3) return poly.map(p => ({ ...p }));
+
+    const keyIndices = extractSkeletonVertexIndices(poly);
+    const kCount = keyIndices.length;
+
+    const shiftedKeyMap = new Map();
+    keyIndices.forEach(idx => {
+        const oldPt = poly[idx];
+        const shift = computeSkeletonNodeShift(oldPt, gradingModel, stepMultiplier);
+        shiftedKeyMap.set(idx, { x: oldPt.x + shift.dx, y: oldPt.y + shift.dy });
+    });
+
+    const result = new Array(n);
+    for (let k = 0; k < kCount; k++) {
+        const startIdx = keyIndices[k];
+        const endIdx = keyIndices[(k + 1) % kCount];
+        const oldA = poly[startIdx];
+        const oldB = poly[endIdx];
+        const newA = shiftedKeyMap.get(startIdx);
+        const newB = shiftedKeyMap.get(endIdx);
+
+        result[startIdx] = { x: newA.x, y: newA.y };
+
+        const betweenIndices = [];
+        let cur = (startIdx + 1) % n;
+        while (cur !== endIdx) {
+            betweenIndices.push(cur);
+            cur = (cur + 1) % n;
+        }
+
+        if (betweenIndices.length > 0) {
+            const subPts = betweenIndices.map(i => poly[i]);
+            const transformedSub = transformCurveSegmentAffine(subPts, oldA, oldB, newA, newB);
+            betweenIndices.forEach((origIdx, subIdx) => {
+                result[origIdx] = transformedSub[subIdx];
+            });
+        }
+    }
+
+    return result;
+}
+
+function closePropGradingResultModal(isConfirm) {
+    const overlay = document.getElementById('prop-grading-result-overlay');
+    if (overlay) overlay.style.display = 'none';
+
+    if (!isConfirm) {
+        propGradingState.completedZones = [];
+        currentStatusLog = "Расчётная градация отменена.";
+        draw();
+        return;
+    }
+
+    const originalTpl = patternTemplates.find(t => t.id === propGradingState.targetTemplateId);
+    const baseInst = patternInstances.find(i => i.id === propGradingState.targetInstanceId)
+        || patternInstances.find(i => i.templateId === propGradingState.targetTemplateId);
+
+    if (!originalTpl || !baseInst) return;
+
+    document.querySelectorAll('.prop-zone-dx').forEach(inp => {
+        const zIdx = parseInt(inp.getAttribute('data-zone-idx'), 10);
+        if (propGradingState.completedZones[zIdx]) {
+            propGradingState.completedZones[zIdx].dxCm = parseFloat(inp.value) || 0;
+        }
+    });
+    document.querySelectorAll('.prop-zone-dy').forEach(inp => {
+        const zIdx = parseInt(inp.getAttribute('data-zone-idx'), 10);
+        if (propGradingState.completedZones[zIdx]) {
+            propGradingState.completedZones[zIdx].dyCm = parseFloat(inp.value) || 0;
+        }
+    });
+
+    const baseSize = parseFloat(document.getElementById('prop-grading-base-size')?.value) || 44;
+    const targetSizes = getSelectedPropGradingSizes(baseSize);
+    if (targetSizes.length === 0) {
+        currentStatusLog = "Расчётная градация отменена: не выбраны целевые размеры.";
+        draw();
+        return;
+    }
+
+    if (propGradingState.completedZones.length === 0) {
+        currentStatusLog = "Расчётная градация не выполнена: не было выделено ни одного конструктивного участка.";
+        draw();
+        return;
+    }
+
+    if (!originalTpl.sizes || originalTpl.sizes.trim() === "") {
+        originalTpl.sizes = String(baseSize);
+    }
+
+    const gradingModel = buildZoneLocalAnchors(originalTpl, propGradingState.completedZones);
+    const cleanBaseName = originalTpl.name.replace(/\s*\(р\.\d+\)$/, "");
+
+    targetSizes.forEach((targetSize, idx) => {
+        const stepMultiplier = (targetSize - baseSize) / 2;
+        const newTemplateId = 'tpl_pgrade_' + Date.now() + '_' + targetSize + '_' + idx;
+        const gradedName = `${cleanBaseName} (р.${targetSize})`;
+
+        const shiftedPoints = gradePolygonWithSmoothCurves(originalTpl.points, gradingModel, stepMultiplier);
+
+                // Градируем внутренние контуры (вытачки) с сохранением строгой симметрии оси вытачки
+        const gradeDartPolygonCleanly = (dartPoly) => {
+            if (!dartPoly || dartPoly.length === 0) return [];
+            // Находим среднюю ось вытачки по X и сдвиг на верхнем основании вытачки (у линии талии)
+            let minDartY = Infinity, sumTopX = 0, topCount = 0;
+            dartPoly.forEach(p => { if (p.y < minDartY) minDartY = p.y; });
+            dartPoly.forEach(p => {
+                if (Math.abs(p.y - minDartY) < 12.0) {
+                    sumTopX += p.x;
+                    topCount++;
+                }
+            });
+            const dartAxisX = topCount > 0 ? (sumTopX / topCount) : dartPoly[0].x;
+            const topAnchorShift = computeSkeletonNodeShift({ x: dartAxisX, y: minDartY }, gradingModel, stepMultiplier);
+
+            // Половина прироста раствора вытачки по ЦОТШЛ (1.5 мм = 0.15 см на межразмерный шаг)
+            const halfDartOpenPx = 0.15 * PIXELS_PER_CM * stepMultiplier;
+
+            return dartPoly.map(pt => {
+                const isTopBase = Math.abs(pt.y - minDartY) < 12.0;
+                const sideOfAxis = pt.x < dartAxisX - 1 ? -1 : (pt.x > dartAxisX + 1 ? 1 : 0);
+                const openDx = isTopBase ? (sideOfAxis * halfDartOpenPx) : 0;
+                const ownShift = computeSkeletonNodeShift(pt, gradingModel, stepMultiplier);
+
+                return {
+                    x: pt.x + topAnchorShift.dx + openDx,
+                    y: pt.y + (isTopBase ? topAnchorShift.dy : ownShift.dy)
+                };
+            });
+        };
+
+        const shiftedDarts = originalTpl.darts ? originalTpl.darts.map(dartItem => {
+            if (Array.isArray(dartItem)) {
+                return gradeDartPolygonCleanly(dartItem);
+            }
+            const gradedPoly = gradeDartPolygonCleanly(dartItem.poly);
+            return {
+                poly: gradedPoly,
+                extendEndpoints: (dartItem.extendEndpoints || []).map(ep => {
+                    // Привязываем точки выхода на припуск к ближайшим вершинам уже отградированной вытачки
+                    const mapToGradedVertex = (origPt) => {
+                        let bestIdx = 0, minD = Infinity;
+                        dartItem.poly.forEach((op, idx) => {
+                            const d = Math.hypot(op.x - origPt.x, op.y - origPt.y);
+                            if (d < minD) { minD = d; bestIdx = idx; }
+                        });
+                        return gradedPoly[bestIdx] ? { ...gradedPoly[bestIdx] } : { ...origPt };
+                    };
+                    return {
+                        p1: mapToGradedVertex(ep.p1),
+                        p2: mapToGradedVertex(ep.p2)
+                    };
+                })
+            };
+        }) : [];
+
+
+        const shiftedNotches = originalTpl.notches ? originalTpl.notches.map(n => {
+            const s = computeSkeletonNodeShift(n, gradingModel, stepMultiplier);
+            return {
+                x: n.x + s.dx,
+                y: n.y + s.dy,
+                nx: n.nx,
+                ny: n.ny,
+                nodeName: n.nodeName
+            };
+        }) : [];
+
+        let shiftedFoldEdge = null;
+        if (originalTpl.foldEdge && originalTpl.foldEdge.p1 && originalTpl.foldEdge.p2) {
+            const sf1 = computeSkeletonNodeShift(originalTpl.foldEdge.p1, gradingModel, stepMultiplier);
+            const sf2 = computeSkeletonNodeShift(originalTpl.foldEdge.p2, gradingModel, stepMultiplier);
+            shiftedFoldEdge = {
+                p1: { x: originalTpl.foldEdge.p1.x + sf1.dx, y: originalTpl.foldEdge.p1.y + sf1.dy },
+                p2: { x: originalTpl.foldEdge.p2.x + sf2.dx, y: originalTpl.foldEdge.p2.y + sf2.dy }
+            };
+        }
+
+        const gradedTemplate = {
+            id: newTemplateId,
+            name: gradedName,
+            product: originalTpl.product || "",
+            sizes: String(targetSize),
+            material: originalTpl.material || "",
+            points: shiftedPoints,
+            count: 1,
+            seamAllowance: originalTpl.seamAllowance,
+            grainAngle: originalTpl.grainAngle,
+            darts: shiftedDarts,
+            notches: shiftedNotches,
+            foldEdge: shiftedFoldEdge,
+            pivotCenter: { ...originalTpl.pivotCenter },
+            requirePhysicalMirrorPair: originalTpl.requirePhysicalMirrorPair || false,
+            isGradedSize: true,
+            gradeGroupId: originalTpl.id
+        };
+        patternTemplates.push(gradedTemplate);
+
+        const newInstance = {
+            id: 'inst_pgrade_' + Date.now() + '_' + targetSize + '_' + idx,
+            templateId: newTemplateId,
+            x: baseInst.x + (idx + 1) * 55,
+            y: baseInst.y + (idx + 1) * 35,
+            rotation: baseInst.rotation,
+            isMirrored: baseInst.isMirrored || false,
+            isLayoutClone: false
+        };
+        patternInstances.push(newInstance);
+    });
+
+    propGradingState.completedZones = [];
+    currentStatusLog = `Расчётная градация (ЦОТШЛ) выполнена для размеров: ${targetSizes.join(', ')}.`;
+    draw();
+}
+
+
 // --- ИНСТРУМЕНТ «ПАРАЛЛЕЛЬНОЕ ПОСТРОЕНИЕ» ---
 let parallelBuildMode = false;       // Включён ли инструмент вообще
 let parallelBuildPhase = 'select';   // 'select' — выбор базовых точек, 'build' — синхронное построение от них
@@ -3228,4 +5480,572 @@ function traceMagneticPathOnTracingImage(pStartWorld, pEndWorld) {
         cp2X: cp2x,
         cp2Y: cp2y
     };
+}
+
+
+document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyS' || e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'ы')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof quickSaveToActiveSaprSlot === 'function') {
+            quickSaveToActiveSaprSlot();
+        }
+    }
+}, true);
+
+function fitCubicBezierToChain(chainPts) {
+    const m = chainPts.length;
+    const p0 = chainPts.at(0);
+    const p3 = chainPts.at(m - 1);
+    const fallback = {
+        cpX: p0.x + (p3.x - p0.x) * 0.33,
+        cpY: p0.y + (p3.y - p0.y) * 0.33,
+        cp2X: p0.x + (p3.x - p0.x) * 0.66,
+        cp2Y: p0.y + (p3.y - p0.y) * 0.66
+    };
+    if (m < 4) return fallback;
+
+    const u = new Float64Array(m);
+    let totalLen = 0;
+    for (let i = 1; i < m; i++) {
+        totalLen += Math.hypot(chainPts.at(i).x - chainPts.at(i - 1).x, chainPts.at(i).y - chainPts.at(i - 1).y);
+        u[i] = totalLen;
+    }
+    if (totalLen < 1e-4) return fallback;
+    for (let i = 1; i < m; i++) u[i] /= totalLen;
+
+    let c00 = 0, c01 = 0, c11 = 0, x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    for (let i = 1; i < m - 1; i++) {
+        const t = u[i], mt = 1 - t;
+        const b0 = mt * mt * mt, b1 = 3 * mt * mt * t, b2 = 3 * mt * t * t, b3 = t * t * t;
+        c00 += b1 * b1; c01 += b1 * b2; c11 += b2 * b2;
+        const rx = chainPts.at(i).x - (b0 * p0.x + b3 * p3.x);
+        const ry = chainPts.at(i).y - (b0 * p0.y + b3 * p3.y);
+        x0 += b1 * rx; x1 += b2 * rx; y0 += b1 * ry; y1 += b2 * ry;
+    }
+
+    const det = c00 * c11 - c01 * c01;
+    if (Math.abs(det) < 1e-6) return fallback;
+
+    const cp1x = (x0 * c11 - x1 * c01) / det;
+    const cp1y = (y0 * c11 - y1 * c01) / det;
+    const cp2x = (c00 * x1 - c01 * x0) / det;
+    const cp2y = (c00 * y1 - c01 * y0) / det;
+
+    if (Math.hypot(cp1x - p0.x, cp1y - p0.y) > totalLen * 1.2 || Math.hypot(cp2x - p3.x, cp2y - p3.y) > totalLen * 1.2) {
+        return fallback;
+    }
+    return { cpX: cp1x, cpY: cp1y, cp2X: cp2x, cp2Y: cp2y };
+}
+
+function transferSelectedPatternToDraft() {
+    if (!selectedPatternInstance) {
+        currentStatusLog = "Сначала кликните по лекалу на листе «Лекала», чтобы перенести его на чертёж!";
+        draw();
+        return;
+    }
+
+    const tpl = patternTemplates.find(t => t.id === selectedPatternInstance.templateId);
+    if (!tpl || !tpl.points || tpl.points.length < 3) return;
+
+    const localCenter = getPolygonCenter(tpl.points);
+    const isMir = Boolean(selectedPatternInstance.isMirrored);
+
+    const mapLocalToScreen = (pt) => {
+        const mirY = isMir ? (localCenter.y - (pt.y - localCenter.y)) : pt.y;
+        return { x: pt.x, y: mirY };
+    };
+
+    const rawPoly = tpl.points.map(mapLocalToScreen);
+
+    let targetOffsetX = 400;
+    let targetOffsetY = 300;
+    if (points.length > 1) {
+        let maxDraftX = -Infinity, sumDraftY = 0;
+        points.forEach(p => {
+            if (p.x > maxDraftX) maxDraftX = p.x;
+            sumDraftY += p.y;
+        });
+        let minPolyX = Infinity;
+        rawPoly.forEach(p => { if (p.x < minPolyX) minPolyX = p.x; });
+        targetOffsetX = maxDraftX - minPolyX + 120;
+        targetOffsetY = sumDraftY / points.length;
+    } else if (points.length === 1 && points.at(0).name === 'A0' && curves.length === 0) {
+        points = new Array();
+    }
+
+    const toDraftWorld = (pt) => ({
+        x: pt.x + targetOffsetX,
+        y: pt.y + targetOffsetY
+    });
+
+    const draftPoly = rawPoly.map(toDraftWorld);
+
+    const buildSmartContourOnDraft = (polyPts, closeLoop = true) => {
+        const n = polyPts.length;
+        if (n < 3) return null;
+
+        const cornerIndices = new Array();
+        for (let i = 0; i < n; i++) {
+            const pPrev = polyPts.at((i - 1 + n) % n);
+            const pCurr = polyPts.at(i);
+            const pNext = polyPts.at((i + 1) % n);
+
+            const v1x = pCurr.x - pPrev.x, v1y = pCurr.y - pPrev.y;
+            const v2x = pNext.x - pCurr.x, v2y = pNext.y - pCurr.y;
+            const l1 = Math.hypot(v1x, v1y);
+            const l2 = Math.hypot(v2x, v2y);
+
+            if (l1 < 1e-4 || l2 < 1e-4) continue;
+            const cosA = (v1x * v2x + v1y * v2y) / (l1 * l2);
+
+            if (cosA < 0.94 || l1 > 22 || l2 > 22) {
+                cornerIndices.push(i);
+            }
+        }
+
+        if (cornerIndices.length < 3) {
+            cornerIndices.length = 0;
+            for (let i = 0; i < n; i++) cornerIndices.push(i);
+        }
+
+        const createdNodes = new Array();
+        for (let k = 0; k < cornerIndices.length; k++) {
+            const pt = polyPts.at(cornerIndices.at(k));
+            const nodeName = 'A' + points.length;
+            const prevNode = k > 0 ? createdNodes.at(k - 1) : null;
+            const newNode = {
+                x: pt.x,
+                y: pt.y,
+                name: nodeName,
+                connect: Boolean(prevNode),
+                parentName: prevNode ? prevNode.name : null
+            };
+            points.push(newNode);
+            createdNodes.push(newNode);
+        }
+
+        const cCount = cornerIndices.length;
+        const limit = closeLoop ? cCount : (cCount - 1);
+        for (let k = 0; k < limit; k++) {
+            const idxStart = cornerIndices.at(k);
+            const idxEnd = cornerIndices.at((k + 1) % cCount);
+            const nodeA = createdNodes.at(k);
+            const nodeB = createdNodes.at((k + 1) % cCount);
+
+            const chain = new Array();
+            let cur = idxStart;
+            let guard = 0;
+            while (guard <= n) {
+                chain.push(polyPts.at(cur));
+                if (cur === idxEnd) break;
+                cur = (cur + 1) % n;
+                guard++;
+            }
+
+            if (chain.length > 3) {
+                const bez = fitCubicBezierToChain(chain);
+                curves.push({
+                    type: 'bezier',
+                    start: nodeA.name,
+                    end: nodeB.name,
+                    cpX: bez.cpX,
+                    cpY: bez.cpY,
+                    cp2X: bez.cp2X,
+                    cp2Y: bez.cp2Y
+                });
+            } else if (k === cCount - 1 && closeLoop) {
+                curves.push({
+                    type: 'line',
+                    start: nodeA.name,
+                    end: nodeB.name
+                });
+            }
+        }
+
+        return createdNodes;
+    };
+
+    const mainNodes = buildSmartContourOnDraft(draftPoly, true);
+
+    if (tpl.darts && tpl.darts.length > 0) {
+        tpl.darts.forEach(dartItem => {
+            const rawDart = Array.isArray(dartItem) ? dartItem : (dartItem.poly || new Array());
+            if (rawDart.length >= 3) {
+                const draftDartPoly = rawDart.map(pt => toDraftWorld(mapLocalToScreen(pt)));
+                buildSmartContourOnDraft(draftDartPoly, true);
+            }
+        });
+    }
+
+    const pieceName = tpl.name;
+    switchWorkScreen('design');
+
+    if (mainNodes && mainNodes.length > 0) {
+        fixedParentPoint = mainNodes.at(mainNodes.length - 1);
+        cameraOffset = {
+            x: (canvas.width / 2) - targetOffsetX,
+            y: (canvas.height / 2) - targetOffsetY
+        };
+    }
+
+    currentStatusLog = `Лекало «${pieceName}» перенесено на лист «Чертеж» (опорных узлов: ${mainNodes ? mainNodes.length : 0}).`;
+    draw();
+}
+// =========================================================================
+// ИНСТРУМЕНТ «КОРРЕКТИРОВАТЬ ЛЕКАЛО» (ОБРАТНОЕ РЕДАКТИРОВАНИЕ КОНТУРА НА ЧЕРТЕЖЕ)
+// =========================================================================
+
+let editingPatternTemplateId = null;
+let editingPatternInstanceId = null;
+let editingPatternDartGroups = new Array();
+
+function buildPolygonFromNodeNames(nodeNamesList) {
+    let polyPts = new Array();
+    if (!nodeNamesList || nodeNamesList.length < 3) return polyPts;
+
+    for (let i = 0; i < nodeNamesList.length; i++) {
+        const currName = nodeNamesList.at(i);
+        const nextName = nodeNamesList.at((i + 1) % nodeNamesList.length);
+        const ptCurr = points.find(p => p.name === currName);
+        const ptNext = points.find(p => p.name === nextName);
+        if (!ptCurr || !ptNext) continue;
+
+        const c = curves.find(curve => (curve.start === currName && curve.end === nextName) || (curve.start === nextName && curve.end === currName));
+        if (c && c.type !== 'line') {
+            const steps = 30;
+            const isDirect = (c.start === currName);
+            for (let k = 0; k < steps; k++) {
+                const t = isDirect ? (k / steps) : (1 - k / steps);
+                let cx = 0, cy = 0;
+                if (c.type === 'arc') {
+                    const dx = (isDirect ? ptNext.x : ptCurr.x) - (isDirect ? ptCurr.x : ptNext.x);
+                    const dy = (isDirect ? ptNext.y : ptCurr.y) - (isDirect ? ptCurr.y : ptNext.y);
+                    const perpX = -dy, perpY = dx;
+                    if (c.shapeType === 's-shape') {
+                        const peakT = (c.fishPeak || 50) / 100;
+                        const factor = t < peakT ? Math.sin((t / peakT) * Math.PI) : -Math.sin(((t - peakT) / (1 - peakT)) * Math.PI);
+                        cx = (isDirect ? ptCurr.x : ptNext.x) + dx * t + perpX * (c.fishDeflection / PIXELS_PER_CM) * factor;
+                        cy = (isDirect ? ptCurr.y : ptNext.y) + dy * t + perpY * (c.fishDeflection / PIXELS_PER_CM) * factor;
+                    } else {
+                        cx = (isDirect ? ptCurr.x : ptNext.x) + dx * t + perpX * (c.fishDeflection / PIXELS_PER_CM) * Math.sin(t * Math.PI);
+                        cy = (isDirect ? ptCurr.y : ptNext.y) + dy * t + perpY * (c.fishDeflection / PIXELS_PER_CM) * Math.sin(t * Math.PI);
+                    }
+                } else if (c.type === 'bezier') {
+                    const pStart = isDirect ? ptCurr : ptNext;
+                    const pEnd = isDirect ? ptNext : ptCurr;
+                    cx = Math.pow(1 - t, 3) * pStart.x + 3 * Math.pow(1 - t, 2) * t * c.cpX + 3 * (1 - t) * t * t * c.cp2X + t * t * t * pEnd.x;
+                    cy = Math.pow(1 - t, 3) * pStart.y + 3 * Math.pow(1 - t, 2) * t * c.cpY + 3 * (1 - t) * t * t * c.cp2Y + t * t * t * pEnd.y;
+                } else if (c.type === 'contour-tool' && c.pts && c.pts.length > 1) {
+                    const exactIdx = t * (c.pts.length - 1);
+                    const idx0 = Math.floor(exactIdx);
+                    const idx1 = Math.min(c.pts.length - 1, idx0 + 1);
+                    const frac = exactIdx - idx0;
+                    cx = c.pts.at(idx0).x + (c.pts.at(idx1).x - c.pts.at(idx0).x) * frac;
+                    cy = c.pts.at(idx0).y + (c.pts.at(idx1).y - c.pts.at(idx0).y) * frac;
+                }
+                polyPts.push({ x: cx, y: cy });
+            }
+        } else {
+            polyPts.push({ x: ptCurr.x, y: ptCurr.y });
+        }
+    }
+    return polyPts.filter((pt, idx, self) => idx === 0 || Math.hypot(pt.x - self.at(idx - 1).x, pt.y - self.at(idx - 1).y) > 0.1);
+}
+
+function positionPatternContourEditBanner() {
+    const banner = document.getElementById('pattern-contour-edit-banner');
+    if (!banner || banner.style.display === 'none') return;
+    const hudPanel = document.getElementById('hud-panel');
+    const topOffset = (hudPanel && hudPanel.offsetHeight > 0)
+        ? (hudPanel.offsetTop + hudPanel.offsetHeight + 12)
+        : 235;
+    banner.style.top = topOffset + 'px';
+}
+
+function showPatternContourEditBanner(tplName) {
+    let banner = document.getElementById('pattern-contour-edit-banner');
+    if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'pattern-contour-edit-banner';
+        banner.style.cssText = 'position: fixed; right: 15px; width: 272px; z-index: 95; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 16px; background: rgba(255, 242, 246, 0.86); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.75); border-left: 5px solid #e96a96; box-shadow: 0 14px 34px rgba(186, 85, 122, 0.18), 0 4px 12px rgba(0, 0, 0, 0.06), inset 0 1px 1px rgba(255, 255, 255, 0.9); font-family: sans-serif; font-size: 12px; color: #4a2c38;';
+        document.body.appendChild(banner);
+    }
+    banner.style.display = 'flex';
+    banner.innerHTML = `
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(233, 106, 150, 0.25); padding-bottom: 6px;">
+            <span style="font-weight: bold; color: #880e4f; font-size: 12.5px;">Корректировка лекала</span>
+            <span style="font-weight: bold; color: #d81b60;">${tplName}</span>
+        </div>
+        <div style="font-size: 11px; color: #5c3a47; line-height: 1.35;">
+            Двигайте узлы контура, вытачек и усики кривых (Shift + клик — добавить/убрать узел).
+        </div>
+        <div style="display: flex; gap: 6px; margin-top: 2px;">
+            <button type="button" onclick="applyPatternContourEdit()" style="flex: 1; background: linear-gradient(135deg, #f48fb1, #e96a96); color: #fff; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.6); font-weight: bold; font-size: 11.5px; cursor: pointer;">Обновить ✓</button>
+            <button type="button" onclick="cancelPatternContourEdit()" style="background: rgba(255, 255, 255, 0.85); color: #5c1632; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(233, 106, 150, 0.4); font-weight: bold; font-size: 11.5px; cursor: pointer;">Отмена</button>
+        </div>
+    `;
+    positionPatternContourEditBanner();
+}
+
+function hidePatternContourEditBanner() {
+    const banner = document.getElementById('pattern-contour-edit-banner');
+    if (banner) banner.style.display = 'none';
+}
+
+function startPatternContourEditing() {
+    if (!selectedPatternInstance) {
+        currentStatusLog = "Сначала кликните по лекалу на листе «Лекала», чтобы корректировать его!";
+        draw();
+        return;
+    }
+
+    const tpl = patternTemplates.find(t => t.id === selectedPatternInstance.templateId);
+    if (!tpl || !tpl.points || tpl.points.length < 3) return;
+
+    const targetTplId = tpl.id;
+    const targetInstId = selectedPatternInstance.id;
+
+    let matchedNodeNames = (tpl.sourceNodeNames || new Array()).filter(n => points.some(p => p.name === n));
+    if (matchedNodeNames.length < 3 && tpl.pivotCenter) {
+        const recovered = new Array();
+        tpl.points.forEach(lPt => {
+            const wx = tpl.pivotCenter.x + (tpl.mirrorOY ? -lPt.x : lPt.x);
+            const wy = tpl.pivotCenter.y + (tpl.mirrorOX ? -lPt.y : lPt.y);
+            const hit = points.find(p => Math.hypot(p.x - wx, p.y - wy) < 3.5);
+            if (hit && !recovered.includes(hit.name)) recovered.push(hit.name);
+        });
+        if (recovered.length >= 3) matchedNodeNames = recovered;
+    }
+
+    const recoveredDarts = new Array();
+    if (tpl.darts && tpl.darts.length > 0 && tpl.pivotCenter) {
+        tpl.darts.forEach(dartItem => {
+            if (!Array.isArray(dartItem) && dartItem.sourceNodeNames && dartItem.sourceNodeNames.length >= 3) {
+                const validNames = dartItem.sourceNodeNames.filter(n => points.some(p => p.name === n));
+                if (validNames.length >= 3) {
+                    recoveredDarts.push({
+                        nodeNames: validNames,
+                        extendSegments: (dartItem.sourceExtendSegments || new Array()).map(s => ({ start: s.start, end: s.end }))
+                    });
+                    return;
+                }
+            }
+            const rawDart = Array.isArray(dartItem) ? dartItem : (dartItem.poly || new Array());
+            const dartNodes = new Array();
+            rawDart.forEach(dPt => {
+                const wx = tpl.pivotCenter.x + (tpl.mirrorOY ? -dPt.x : dPt.x);
+                const wy = tpl.pivotCenter.y + (tpl.mirrorOX ? -dPt.y : dPt.y);
+                const hit = points.find(p => Math.hypot(p.x - wx, p.y - wy) < 3.5);
+                if (hit && !dartNodes.includes(hit.name)) dartNodes.push(hit.name);
+            });
+            if (dartNodes.length >= 3) {
+                recoveredDarts.push({ nodeNames: dartNodes, extendSegments: new Array() });
+            }
+        });
+    }
+
+    if (matchedNodeNames.length < 3) {
+        const prevPointsCount = points.length;
+        transferSelectedPatternToDraft();
+        matchedNodeNames = new Array();
+        for (let i = prevPointsCount; i < points.length; i++) {
+            matchedNodeNames.push(points.at(i).name);
+        }
+        tpl.sourceNodeNames = matchedNodeNames.slice();
+        tpl.mirrorOX = false;
+        tpl.mirrorOY = false;
+    } else {
+        switchWorkScreen('design');
+    }
+
+    editingPatternTemplateId = targetTplId;
+    editingPatternInstanceId = targetInstId;
+    editingPatternDartGroups = recoveredDarts;
+    patternCreationActive = true;
+    selectedCreationPoints = matchedNodeNames.slice();
+    patternFoldSegment = tpl.sourceFoldSegment ? { start: tpl.sourceFoldSegment.start, end: tpl.sourceFoldSegment.end } : null;
+
+    const btn = document.getElementById('btn-create-pattern');
+    if (btn) btn.classList.add('btn-purple-active');
+
+    let sumX = 0, sumY = 0, cnt = 0;
+    selectedCreationPoints.forEach(n => {
+        const pt = points.find(p => p.name === n);
+        if (pt) { sumX += pt.x; sumY += pt.y; cnt++; }
+    });
+    if (cnt > 0) {
+        cameraOffset = {
+            x: (canvas.width / 2) - (sumX / cnt),
+            y: (canvas.height / 2) - (sumY / cnt)
+        };
+    }
+
+    showPatternContourEditBanner(tpl.name);
+    currentStatusLog = `Корректировка «${tpl.name}»: двигайте узлы контура или вытачек, затем нажмите «Обновить ✓».`;
+    draw();
+}
+
+function applyPatternContourEdit() {
+    const tpl = patternTemplates.find(t => t.id === editingPatternTemplateId);
+    if (!tpl || selectedCreationPoints.length < 3) {
+        cancelPatternContourEdit();
+        return;
+    }
+
+    const oldCenter = tpl.pivotCenter ? { x: tpl.pivotCenter.x, y: tpl.pivotCenter.y } : { x: 0, y: 0 };
+    let newPts = buildPolygonFromNodeNames(selectedCreationPoints);
+
+    const wasUnfolded = Boolean(tpl.unfoldedFromAxis);
+    let savedFoldWorld = null;
+    if (patternFoldSegment) {
+        const f1 = points.find(p => p.name === patternFoldSegment.start);
+        const f2 = points.find(p => p.name === patternFoldSegment.end);
+        if (f1 && f2) savedFoldWorld = { p1: { x: f1.x, y: f1.y }, p2: { x: f2.x, y: f2.y } };
+    }
+
+    const center = getPolygonCenter(newPts);
+    const mapWorldToLocal = (wx, wy) => {
+        let lx = wx - center.x;
+        let ly = wy - center.y;
+        if (tpl.mirrorOX) ly = -ly;
+        if (tpl.mirrorOY) lx = -lx;
+        return { x: lx, y: ly };
+    };
+
+    newPts = newPts.map(pt => mapWorldToLocal(pt.x, pt.y));
+
+    let clockSum = 0;
+    for (let i = 0; i < newPts.length; i++) {
+        const p1 = newPts.at(i), p2 = newPts.at((i + 1) % newPts.length);
+        clockSum += (p2.x - p1.x) * (p2.y + p1.y);
+    }
+    if (clockSum > 0) newPts.reverse();
+
+    if (editingPatternDartGroups && editingPatternDartGroups.length > 0) {
+        const rebuiltDarts = new Array();
+        editingPatternDartGroups.forEach(dGrp => {
+            const worldDart = buildPolygonFromNodeNames(dGrp.nodeNames);
+            if (worldDart.length < 3) return;
+            const localDart = worldDart.map(pt => mapWorldToLocal(pt.x, pt.y));
+            const extEndpoints = new Array();
+            (dGrp.extendSegments || new Array()).forEach(seg => {
+                const p1 = points.find(p => p.name === seg.start);
+                const p2 = points.find(p => p.name === seg.end);
+                if (p1 && p2) {
+                    extEndpoints.push({
+                        p1: mapWorldToLocal(p1.x, p1.y),
+                        p2: mapWorldToLocal(p2.x, p2.y)
+                    });
+                }
+            });
+            rebuiltDarts.push({
+                poly: localDart,
+                extendEndpoints: extEndpoints,
+                sourceNodeNames: dGrp.nodeNames.slice(),
+                sourceExtendSegments: (dGrp.extendSegments || new Array()).map(s => ({ start: s.start, end: s.end }))
+            });
+        });
+        if (rebuiltDarts.length > 0) {
+            tpl.darts = rebuiltDarts;
+        }
+    } else if (tpl.darts && tpl.darts.length > 0) {
+        const shiftX = (tpl.mirrorOY ? -1 : 1) * (oldCenter.x - center.x);
+        const shiftY = (tpl.mirrorOX ? -1 : 1) * (oldCenter.y - center.y);
+        tpl.darts = tpl.darts.map(dItem => {
+            if (Array.isArray(dItem)) {
+                return dItem.map(p => ({ x: p.x + shiftX, y: p.y + shiftY }));
+            }
+            return Object.assign({}, dItem, {
+                poly: (dItem.poly || new Array()).map(p => ({ x: p.x + shiftX, y: p.y + shiftY })),
+                extendEndpoints: (dItem.extendEndpoints || new Array()).map(ep => ({
+                    p1: { x: ep.p1.x + shiftX, y: ep.p1.y + shiftY },
+                    p2: { x: ep.p2.x + shiftX, y: ep.p2.y + shiftY }
+                }))
+            });
+        });
+    }
+
+    tpl.points = newPts;
+    tpl.halfPoints = savedFoldWorld ? newPts.map(pt => ({ x: pt.x, y: pt.y })) : null;
+    tpl.pivotCenter = center;
+    tpl.sourceNodeNames = selectedCreationPoints.slice();
+    tpl.sourceFoldSegment = patternFoldSegment ? { start: patternFoldSegment.start, end: patternFoldSegment.end } : null;
+    tpl.unfoldedFromAxis = null;
+    tpl.foldEdge = null;
+
+    if (savedFoldWorld) {
+        tpl.foldEdge = {
+            p1: mapWorldToLocal(savedFoldWorld.p1.x, savedFoldWorld.p1.y),
+            p2: mapWorldToLocal(savedFoldWorld.p2.x, savedFoldWorld.p2.y)
+        };
+        if (wasUnfolded && typeof applyFoldStateToExistingTemplate === 'function') {
+            applyFoldStateToExistingTemplate(tpl, true);
+            if (tpl.unfoldedFromAxis && tpl.darts && tpl.darts.length > 0) {
+                const axP1 = tpl.unfoldedFromAxis.p1;
+                const axP2 = tpl.unfoldedFromAxis.p2;
+                const ax = axP2.x - axP1.x, ay = axP2.y - axP1.y;
+                const aLenSq = ax * ax + ay * ay || 1;
+                const reflectLocalPt = (lPt) => {
+                    const wx = (tpl.mirrorOY ? -lPt.x : lPt.x) + center.x;
+                    const wy = (tpl.mirrorOX ? -lPt.y : lPt.y) + center.y;
+                    const t = ((wx - axP1.x) * ax + (wy - axP1.y) * ay) / aLenSq;
+                    const rwx = 2 * (axP1.x + t * ax) - wx;
+                    const rwy = 2 * (axP1.y + t * ay) - wy;
+                    return mapWorldToLocal(rwx, rwy);
+                };
+                const baseDartsCount = tpl.darts.length;
+                for (let d = 0; d < baseDartsCount; d++) {
+                    const dItem = tpl.darts.at(d);
+                    const rawP = Array.isArray(dItem) ? dItem : dItem.poly;
+                    const extE = Array.isArray(dItem) ? new Array() : (dItem.extendEndpoints || new Array());
+                    tpl.darts.push({
+                        poly: rawP.map(reflectLocalPt),
+                        extendEndpoints: extE.map(ep => ({ p1: reflectLocalPt(ep.p1), p2: reflectLocalPt(ep.p2) }))
+                    });
+                }
+            }
+        }
+    }
+
+    const instIdToRestore = editingPatternInstanceId;
+    const updatedName = tpl.name;
+
+    editingPatternTemplateId = null;
+    editingPatternInstanceId = null;
+    editingPatternDartGroups = new Array();
+    patternCreationActive = false;
+    selectedCreationPoints = new Array();
+    patternFoldSegment = null;
+    hidePatternContourEditBanner();
+
+    const btn = document.getElementById('btn-create-pattern');
+    if (btn) btn.classList.remove('btn-purple-active');
+
+    switchWorkScreen('patterns');
+    selectedPatternInstance = patternInstances.find(i => i.id === instIdToRestore) || null;
+    if (typeof rebuild3dSewingVisualLines === 'function') rebuild3dSewingVisualLines();
+    if (typeof update3dSeamsUI === 'function') update3dSeamsUI();
+
+    currentStatusLog = `Контур и вытачки лекала «${updatedName}» успешно обновлены!`;
+    draw();
+}
+
+function cancelPatternContourEdit() {
+    const instIdToRestore = editingPatternInstanceId;
+    editingPatternTemplateId = null;
+    editingPatternInstanceId = null;
+    editingPatternDartGroups = new Array();
+    patternCreationActive = false;
+    selectedCreationPoints = new Array();
+    patternFoldSegment = null;
+    hidePatternContourEditBanner();
+
+    const btn = document.getElementById('btn-create-pattern');
+    if (btn) btn.classList.remove('btn-purple-active');
+
+    switchWorkScreen('patterns');
+    selectedPatternInstance = patternInstances.find(i => i.id === instIdToRestore) || null;
+    currentStatusLog = "Корректировка лекала отменена.";
+    draw();
 }

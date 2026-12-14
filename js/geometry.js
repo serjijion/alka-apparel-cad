@@ -151,11 +151,13 @@ function getCurveLength(pt) {
     const target = points.find(p => p.name === pt.name) || pt;
     if (!parent || !target) return 0;
 
-    // Ищем любую кривую или линию, соединяющую эти две точки в любом направлении
-    const c = curves.find(curve =>
+       // Ищем актуальную (последнюю добавленную) кривую между этими двумя точками
+    const matchingCurves = curves.filter(curve =>
         (curve.start === parent.name && curve.end === target.name) ||
         (curve.start === target.name && curve.end === parent.name)
     );
+    const c = matchingCurves.find(curve => curve.type !== 'line') || matchingCurves.at(-1);
+
 
     if (!c || c.type === 'line') {
         return Math.hypot(target.x - parent.x, target.y - parent.y);
@@ -215,43 +217,115 @@ function getCurveLength(pt) {
     return len;
 }
 
-// Построение эквидистантного припуска на шов для замкнутого полигона
-function calculatePolygonAllowance(polyPoints, allowanceCm) {
+// Построение эквидистантного припуска на шов для замкнутого полигона (с учётом линии сгиба без припуска)
+function calculatePolygonAllowance(polyPoints, allowanceCm, foldEdge = null) {
     const allowancePx = allowanceCm * PIXELS_PER_CM;
     const count = polyPoints.length;
     if (count < 3) return polyPoints.map(p => ({ x: p.x, y: p.y }));
+
+    // Проверка, лежит ли ребро [pA, pB] на отрезке сгиба foldEdge
+    const isEdgeOnFold = (pA, pB) => {
+        if (!foldEdge || !foldEdge.p1 || !foldEdge.p2) return false;
+        const fx = foldEdge.p2.x - foldEdge.p1.x;
+        const fy = foldEdge.p2.y - foldEdge.p1.y;
+        const fLen = Math.hypot(fx, fy);
+        if (fLen < 1e-4) return false;
+        const ux = fx / fLen, uy = fy / fLen;
+
+        const distLineA = Math.abs((pA.x - foldEdge.p1.x) * uy - (pA.y - foldEdge.p1.y) * ux);
+        const distLineB = Math.abs((pB.x - foldEdge.p1.x) * uy - (pB.y - foldEdge.p1.y) * ux);
+        if (distLineA > 1.5 || distLineB > 1.5) return false;
+
+        const projA = (pA.x - foldEdge.p1.x) * ux + (pA.y - foldEdge.p1.y) * uy;
+        const projB = (pB.x - foldEdge.p1.x) * ux + (pB.y - foldEdge.p1.y) * uy;
+        return projA >= -1.5 && projA <= fLen + 1.5 && projB >= -1.5 && projB <= fLen + 1.5;
+    };
+
     let result = [];
     for (let i = 0; i < count; i++) {
         const pPrev = polyPoints[(i - 1 + count) % count];
         const pCurr = polyPoints[i];
         const pNext = polyPoints[(i + 1) % count];
+
+        const a1 = isEdgeOnFold(pPrev, pCurr) ? 0 : allowancePx;
+        const a2 = isEdgeOnFold(pCurr, pNext) ? 0 : allowancePx;
+
+        if (a1 === 0 && a2 === 0) {
+            result.push({ x: pCurr.x, y: pCurr.y });
+            continue;
+        }
+
         let v1x = pCurr.x - pPrev.x;
         let v1y = pCurr.y - pPrev.y;
         let len1 = Math.hypot(v1x, v1y);
         if (len1 !== 0) { v1x /= len1; v1y /= len1; }
+
         let v2x = pNext.x - pCurr.x;
         let v2y = pNext.y - pCurr.y;
         let len2 = Math.hypot(v2x, v2y);
         if (len2 !== 0) { v2x /= len2; v2y /= len2; }
-        let n1x = v1y;
-        let n1y = -v1x;
-        let n2x = v2y;
-        let n2y = -v2x;
-        let bisectX = n1x + n2x;
-        let bisectY = n1y + n2y;
-        let lenB = Math.hypot(bisectX, bisectY);
-        if (lenB !== 0) {
-            bisectX /= lenB;
-            bisectY /= lenB;
-            let cosHalfAngle = n1x * bisectX + n1y * bisectY;
-            let factor = allowancePx;
-            if (cosHalfAngle > 0.1) factor = allowancePx / cosHalfAngle;
-            result.push({ x: pCurr.x + bisectX * factor, y: pCurr.y + bisectY * factor });
+
+        let n1x = v1y, n1y = -v1x;
+        let n2x = v2y, n2y = -v2x;
+
+        const det = v1x * v2y - v1y * v2x;
+        if (Math.abs(det) > 0.05) {
+            // Пересечение двух смещённых на a1 и a2 прямых
+            const o1x = pPrev.x + n1x * a1, o1y = pPrev.y + n1y * a1;
+            const o2x = pCurr.x + n2x * a2, o2y = pCurr.y + n2y * a2;
+            const t = ((o2x - o1x) * v2y - (o2y - o1y) * v2x) / det;
+            const ix = o1x + v1x * t;
+            const iy = o1y + v1y * t;
+                           const maxShift = Math.max(a1, a2);
+        if (Math.hypot(ix - pCurr.x, iy - pCurr.y) <= maxShift) {
+            result.push({ x: ix, y: iy });
         } else {
-            result.push({ x: pCurr.x + n1x * allowancePx, y: pCurr.y + n1y * allowancePx });
+            // Биссектриса внешнего угла, направленная наружу от вершины
+            let bx = n1x + n2x;
+            let by = n1y + n2y;
+            const bLen = Math.hypot(bx, by) || 1;
+            bx /= bLen;
+            by /= bLen;
+
+            // Плоская шапочка (miter cap) на расстоянии ровно maxShift (1 x припуск) от вершины вдоль биссектрисы
+            const capX = pCurr.x + bx * maxShift;
+            const capY = pCurr.y + by * maxShift;
+
+            const d1 = v1x * bx + v1y * by;
+            const t1 = Math.abs(d1) > 1e-6 ? (((capX - o1x) * bx + (capY - o1y) * by) / d1) : len1;
+
+            const d2 = v2x * bx + v2y * by;
+            const t2 = Math.abs(d2) > 1e-6 ? (((capX - o2x) * bx + (capY - o2y) * by) / d2) : 0;
+
+            result.push({ x: o1x + v1x * t1, y: o1y + v1y * t1 });
+            result.push({ x: o2x + v2x * t2, y: o2y + v2y * t2 });
+        }
+
+
+        } else {
+            const avgA = (a1 + a2) * 0.5;
+            result.push({ x: pCurr.x + n1x * avgA, y: pCurr.y + n1y * avgA });
         }
     }
     return result;
+}
+
+// Вспомогательная функция трансформации отрезка сгиба шаблона в мировые координаты экземпляра
+function getTransformedFoldEdge(tpl, inst, localCenter, rad) {
+    if (!tpl || !tpl.foldEdge || !tpl.foldEdge.p1 || !tpl.foldEdge.p2) return null;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const mapPt = (pt) => {
+        const mirY = inst.isMirrored ? (localCenter.y - (pt.y - localCenter.y)) : pt.y;
+        return {
+            x: inst.x + (pt.x * cosA - mirY * sinA),
+            y: inst.y + (pt.x * sinA + mirY * cosA)
+        };
+    };
+    return {
+        p1: mapPt(tpl.foldEdge.p1),
+        p2: mapPt(tpl.foldEdge.p2)
+    };
 }
 
 // Геометрический центр (центроид вершин) полигона

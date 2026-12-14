@@ -3,6 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <title>Швейный САПР Алька CAD</title>
+<meta name="description" content="Швейный САПР Алька CAD — программа для конструирования лекал с 3D-примеркой, машинной оцифровкой с фото и авто-расчётом конструкций по меркам. Работает онлайн без установки и на ПК.">
+<meta property="og:title" content="Швейный САПР Алька CAD — конструирование лекал и 3D-примерка">
+<meta property="og:description" content="Швейный САПР Алька CAD — это САПР для создания лекал в лёгкой промышленности для конструкторов и дизайнеров. Оснащён машинной оцифровкой лекал, автоматическим построением базовых конструкций по меркам и 3D-примеркой. Простой и интуитивный интерфейс в web-формате без установки на слабых устройствах.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://serjijion.github.io/alka-apparel-cad//assets/logo.png">
+
 <link rel="icon" type="image/png" href="minilogo.png">
 
 <!-- Подключение швейного PDF-движка генерации раскладок -->
@@ -64,7 +70,8 @@
         <button class="dropdown-btn" style="background-color: #444;">Удаление</button>
         <div class="dropdown-content">
             <button id="btn-delete-mode" onclick="toggleDeleteMode()">Удалить элемент</button>
-            <button onclick="clearCanvas()" style="color: #ff5252;">Удалить все ✖</button>
+            <button onclick="openClearAllConfirmModal()" style="color: #ff5252;">Удалить все ✖</button>
+
         </div>
     </div>
     <!-- Меню: Память -->
@@ -86,20 +93,54 @@
     <button id="btn-create-pattern" onclick="togglePatternCreationMode()" style="background-color: #444; font-weight: bold;">Создать лекало</button>
     <a href="downloads/AlkaCAD.zip" download="AlkaCAD.zip" id="download-desktop-btn" class="btn-download-desktop" title="Скачать десктоп-версию для Windows (~4 МБ)">Скачать Алька CAD для ПК</a>
 
-    <img src="assets/logo.png" alt="Алька CAD" id="main-app-logo">
+    
 </div>
-  <!-- Панель экрана Лекала -->
-  <div id="pattern-toolbar" style="display: none; gap: 10px; align-items: center; width: 100%;">
-    <button onclick="deleteSelectedPatternInstance()" style="background: #444;">Удалить лекало </button>
-    <button onclick="duplicateSelectedPatternInstance()" style="background: #444">Дублировать </button>
-    <button onclick="openEditPatternParamsModal()" style="background: #444;">Изменить параметры </button>
-    <button onclick="openGradingModal()">Линейная градация</button>
-    <button onclick="openLayoutParamsModal()" style="background: #444;">Перенести на раскладку </button>
-    <button class="btn-help" onclick="toggleHelp(true)">Инструкция ?</button>
-  </div>
+        <!-- Панель экрана Лекала -->
+      <div id="pattern-toolbar" style="display: none; gap: 10px; align-items: center; width: 100%;">
+          <!-- Меню: Изменить лекало -->
+          <div class="dropdown">
+              <button class="dropdown-btn" style="background-color: #444;">Изменить лекало</button>
+              <div class="dropdown-content">
+                  <button onclick="duplicateSelectedPatternInstance()">Дублировать</button>
+                  <button onclick="mirrorSelectedPatternInstance()">Отзеркалить</button>
+                  <button onclick="openEditPatternParamsModal()">Изменить параметры</button>
+                  <button onclick="startPatternContourEditing()">Корректировать лекало</button>
+                  <button onclick="transferSelectedPatternToDraft()">Перенести на чертеж</button>
+                  <button onclick="deleteSelectedPatternInstance()" style="color: #ff5252;">Удалить лекало</button>
+              </div>
+          </div>
+
+          <!-- Меню: Градация -->
+          <div class="dropdown">
+              <button class="dropdown-btn" style="background-color: #444;">Градация</button>
+              <div class="dropdown-content">
+                  <button onclick="openGradingModal()">Линейная Градация</button>
+                  <button onclick="openProportionalGradingScenarioModal()">Расчётная Градация</button>
+              </div>
+          </div>
+
+          <!-- Меню: 3D-Примерка -->
+          <div class="dropdown">
+              <button class="dropdown-btn" style="background-color: #444;">3D-Примерка</button>
+              <div class="dropdown-content">
+                  <button id="btn-toggle-3d-sewing" onclick="toggle3dSewingMode()">Сшивание</button>
+                  <button id="btn-toggle-3d-fitting" onclick="toggle3dFittingPanel()">3D-Манекен</button>
+              </div>
+          </div>
+
+                    <button onclick="openLayoutParamsModal()" style="background: #444; font-weight: bold;">Перенести на раскладку</button>
+          <div style="display: flex; gap: 6px; margin-left: auto;">
+              <button class="btn-help" onclick="toggleHelp(true)" style="margin: 0;">Инструкция ?</button>
+              <button class="btn-help" onclick="openCommunityModal()" style="margin: 0;">Сообщество</button>
+          </div>
+      </div>
+
+
   <!-- Панель экрана Раскладка -->
   <div id="layout-toolbar" style="display: none; gap: 10px; align-items: center; width: 100%;">
     <button onclick="runAutoNesting()" style="background: #444;">Авто-Раскладка </button>
+              <button onclick="openLayoutParamsModal()">Параметры настила</button>
+
     <button onclick="trimLayoutSheetToPatterns()" style="background: #444;">Обрезать настил </button>
     <div class="nav-group" style="display: inline-block; margin-left: 10px; margin-right: 10px;">
     <label style="font-size: 13px; margin-left: 10px;">Отображать листы:</label>
@@ -108,16 +149,36 @@
     <option value="a4">Сетка А4 (Портрет)</option>
     <option value="a3">Сетка А3 (Портрет)</option>
 </select>
+            </div>
 
-    <button onclick="openPdfExportModal()" style="background: #E91E63;">Экспорт в PDF</button>
-</div>
-    <button onclick="exportLayout('svg')" style="background: #444;">Сохранить SVG </button>
-    <button onclick="exportLayout('png')" style="background: #444;">Сохранить PNG </button>
-    <button class="btn-help" onclick="toggleHelp(true)">Инструкция ?</button>
+
+                   <div class="dropdown">
+          <button class="dropdown-btn" style="background-color: #444;">Сохранение</button>
+          <div class="dropdown-content">
+              <button onclick="renderSaprSlotsUI(); document.getElementById('memory-modal-overlay').style.display='flex';">Ячейки памяти</button>
+              <button onclick="openPdfExportModal()">Экспорт в PDF</button>
+              <button onclick="exportLayout('svg')">Сохранить SVG</button>
+              <button onclick="exportLayout('png')">Сохранить PNG</button>
+              <button onclick="exportLayout('plt')">Сохранить PLT</button>
+          </div>
+      </div>
+
+
+
+    
+    
   </div>
+  <img id="main-app-logo" src="assets/logo.png" alt="Алька CAD">
+      </div>
+
+    
 </div>
+
+
+<div id="workspace-split-wrapper">
 <div id="canvas-container">
 <canvas id="saprCanvas"></canvas>
+
 <!-- ПУЛЬТ УПРАВЛЕНИЯ ВЫДЕЛЕННЫМ УЧАСТКОМ -->
 <div id="selection-control-window" class="sub-toolbar" style="display: none; position: absolute; top: 15px; left: 15px; background: rgba(255, 255, 255, 0.95); border-left: 5px solid #9C27B0; padding: 12px; border-radius: 4px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); font-family: sans-serif; font-size: 12px; z-index: 6; flex-direction: column; gap: 8px; width: 230px;">
   <div style="font-weight: bold; color: #444; font-size: 13px;">Перенести участок:</div>
@@ -146,7 +207,11 @@
   </div>
 </div>
 <div id="hud-panel">
-<button class="btn-help" onclick="toggleHelp(true)" style="width: 100%; margin-bottom: 8px; background: #444; border: 1px solid #666; padding: 6px;">Инструкция ?</button>
+        <div style="display: flex; gap: 6px; width: 100%; margin-bottom: 8px;">
+            <button class="btn-help" onclick="toggleHelp(true)" style="flex: 1; padding: 6px; margin: 0;">Инструкция ?</button>
+            <button id="btn-open-community" class="btn-help" onclick="openCommunityModal()" style="flex: 1; padding: 6px; margin: 0;">Сообщество</button>
+        </div>
+
 <div>Курсор: <span id="hud-cursor" class="txt-red">X: 0.0, Y: 0.0</span> | Родитель: <span id="hud-last-node" class="txt-green">A0</span></div>
 <div>Линия: <span id="hud-line-dist">0.00 см</span> | OX: <span id="hud-line-ox" class="txt-red">0°</span> | Угол: <span id="hud-line-joint" class="txt-green">--- </span></div>
 <div id="hud-log" class="txt-blue">Программа готова к работе.</div>
@@ -351,6 +416,11 @@
     </div>
 </div>
 <div id="nesting-metrics">
+        <div style="display: flex; gap: 6px; width: 100%; margin-bottom: 6px;">
+        <button class="btn-help" onclick="toggleHelp(true)" style="flex: 1; padding: 6px; margin: 0;">Инструкция ?</button>
+        <button class="btn-help" onclick="openCommunityModal()" style="flex: 1; padding: 6px; margin: 0;">Сообщество</button>
+    </div>
+
 <div style="font-weight: bold; font-size: 15px; color: #9C27B0; margin-bottom: 5px; border-bottom: 1px solid #ccc; padding-bottom: 2px;">Эффективность раскладки</div>
 <div>Занятая площадь: <span id="metric-used-area" class="txt-green">0.00</span> м²</div>
 <div>Свободная площадь: <span id="metric-free-area" class="txt-red">0.00</span> м²</div>
@@ -395,6 +465,185 @@
     </div>
 </div>
 </div> <!-- Конец canvas-container -->
+
+
+<!-- ПРАВАЯ ПАНЕЛЬ 3D-ПРИМЕРКИ (CLO 3D MODE) -->
+<div id="fitting-3d-container" style="display: none;">
+    <div id="fitting-3d-viewport"></div>
+
+    <!-- Плавающий пульт параметров манекена и управления 3D -->
+    <div id="fitting-3d-hud">
+        <div class="fitting-3d-hud-header">
+            <span>3D-Примерка • Манекен</span>
+            <button type="button" onclick="toggle3dFittingPanel()" title="Закрыть 3D-окно">✖</button>
+        </div>
+                    <select id="mannequin-preset-select" onchange="applyMannequinPreset(this.value)" style="width: 100%; padding: 5px 8px; border-radius: 9px; border: 1px solid rgba(233, 106, 150, 0.45); background: rgba(255, 255, 255, 0.92); color: #5c1632; font-size: 11.5px; font-weight: bold;">
+                <option value="size42">Типовая р.42 (164-84-92)</option>
+                <option value="size44">Типовая р.44 (164-88-96)</option>
+                <option value="size46" selected>Типовая р.46 (170-92-98)</option>
+                <option value="size48">Типовая р.48 (170-96-104)</option>
+                <option value="size50">Типовая р.50 (176-100-108)</option>
+                <option value="size52">Типовая р.52 (164-104-112)</option>
+            </select>
+            <div class="fitting-3d-row">
+                <label>Р (Рост): <b id="lbl-m-height">170</b> см</label>
+                <input type="range" id="mannequin-height" min="148" max="195" value="170" step="1" oninput="onMainMannequinSliderInput('R', this.value)">
+            </div>
+            <div class="fitting-3d-row">
+                <label>Сг3 (½ Груди): <b id="lbl-m-chest">46</b> см (Ог: <span id="lbl-m-chest-full">92</span>)</label>
+                <input type="range" id="mannequin-chest" min="38" max="65" value="46" step="0.5" oninput="onMainMannequinSliderInput('Sg3', this.value)">
+            </div>
+            <div class="fitting-3d-row">
+                <label>Ст (½ Талии): <b id="lbl-m-waist">36</b> см (От: <span id="lbl-m-waist-full">72</span>)</label>
+                <input type="range" id="mannequin-waist" min="27" max="58" value="36" step="0.5" oninput="onMainMannequinSliderInput('St', this.value)">
+            </div>
+            <div class="fitting-3d-row">
+                <label>Сб (½ Бёдер): <b id="lbl-m-hips">49</b> см (Об: <span id="lbl-m-hips-full">98</span>)</label>
+                <input type="range" id="mannequin-hips" min="40" max="68" value="49" step="0.5" oninput="onMainMannequinSliderInput('Sb', this.value)">
+            </div>
+
+            <details class="mannequin-measures-details">
+                <summary>Все 19 мерок (ЦНИИШП / ГОСТ) ▾</summary>
+                <div class="mannequin-measures-grid">
+                    <label title="Рост"><span>Р:</span><input type="number" id="m-val-R" value="170" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Полуобхват шеи"><span>Сш:</span><input type="number" id="m-val-Ssh" value="18.2" step="0.1" onchange="updateMannequinDimensions()"></label>
+                    <label title="Полуобхват груди 1"><span>Сг1:</span><input type="number" id="m-val-Sg1" value="43.5" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Полуобхват груди 2"><span>Сг2:</span><input type="number" id="m-val-Sg2" value="48.5" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Полуобхват груди 3"><span>Сг3:</span><input type="number" id="m-val-Sg3" value="46.0" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Полуобхват талии"><span>Ст:</span><input type="number" id="m-val-St" value="36.0" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Полуобхват бёдер"><span>Сб:</span><input type="number" id="m-val-Sb" value="49.0" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Ширина груди 1"><span>Шг:</span><input type="number" id="m-val-Shg" value="17.2" step="0.2" onchange="updateMannequinDimensions()"></label>
+                    <label title="Ширина груди 2"><span>Шг2:</span><input type="number" id="m-val-Shg2" value="20.4" step="0.2" onchange="updateMannequinDimensions()"></label>
+                    <label title="Ширина спины"><span>Шс:</span><input type="number" id="m-val-Shs" value="18.0" step="0.2" onchange="updateMannequinDimensions()"></label>
+                    <label title="Длина талии спинки 2"><span>Дтс2:</span><input type="number" id="m-val-Dts2" value="43.0" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Длина талии полочки 2"><span>Дтп2:</span><input type="number" id="m-val-Dtp2" value="44.2" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Высота груди 2"><span>Вг2:</span><input type="number" id="m-val-Vg2" value="26.5" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Высота проймы задняя 2"><span>Впрз2:</span><input type="number" id="m-val-Vprz2" value="21.2" step="0.2" onchange="updateMannequinDimensions()"></label>
+                    <label title="Высота плеча косая спинки 2"><span>Впк2 (с):</span><input type="number" id="m-val-Vpk2s" value="43.2" step="0.2" onchange="updateMannequinDimensions()"></label>
+                    <label title="Высота плеча косая переда 2"><span>Впк2 (п):</span><input type="number" id="m-val-Vpk2p" value="24.5" step="0.2" onchange="updateMannequinDimensions()"></label>
+                    <label title="Ширина плеча"><span>Шп:</span><input type="number" id="m-val-Shp" value="13.2" step="0.2" onchange="updateMannequinDimensions()"></label>
+                    <label title="Обхват плеча (руки)"><span>Оп:</span><input type="number" id="m-val-Op" value="28.5" step="0.5" onchange="updateMannequinDimensions()"></label>
+                    <label title="Длина руки"><span>Др:</span><input type="number" id="m-val-Dr" value="57.0" step="0.5" onchange="updateMannequinDimensions()"></label>
+                </div>
+            </details>
+
+            <div class="fitting-3d-actions">
+                <button type="button" onclick="reset3dCameraView()">Камера: Спереди</button>
+                <button type="button" id="btn-toggle-arr-points" onclick="toggleArrangementPointsVisibility()">Точки крепления</button>
+            </div>
+                        <!-- Блок размещения 2D-лекал в 3D -->
+            <div class="fitting-3d-section">
+                <div class="fitting-3d-section-title">Посадка детали в 3D:</div>
+                <select id="fitting-pattern-select" onchange="onFittingPatternSelectChange()">
+                    <option value="">-- Выберите лекало --</option>
+                </select>
+                                <select id="fitting-zone-select" style="width: 100%; padding: 5px 8px; border-radius: 9px; border: 1px solid rgba(233, 106, 150, 0.45); background: rgba(255, 255, 255, 0.9); color: var(--pink-text-dark); font-size: 11.5px; font-weight: bold;">
+                    <optgroup label="Перед (Полочка)">
+                        <option value="front_chest">Полочка — Середина</option>
+                        <option value="front_chest_r">Полочка — Правый бок</option>
+                        <option value="front_chest_l">Полочка — Левый бок</option>
+                    </optgroup>
+                    <optgroup label="Спинка">
+                        <option value="back_chest">Спинка — Середина</option>
+                        <option value="back_chest_r">Спинка — Правый бок</option>
+                        <option value="back_chest_l">Спинка — Левый бок</option>
+                    </optgroup>
+                                        <optgroup label="Шея и Голова (Воротник / Капюшон)">
+                        <option value="neck_collar">Шея — Сзади</option>
+                        <option value="neck_front">Шея — Спереди</option>
+                        <option value="head_hood">Голова — Капюшон</option>
+                        <option value="head_hat">Голова — Головной убор</option>
+                    </optgroup>
+
+                    <optgroup label="Пояс и Юбка">
+                        <option value="waist_belt">Пояс (Талия)</option>
+                        <option value="front_skirt">Юбка перед — Середина</option>
+                        <option value="front_skirt_r">Юбка перед — Правый бок</option>
+                        <option value="front_skirt_l">Юбка перед — Левый бок</option>
+                        <option value="back_skirt">Юбка зад — Середина</option>
+                        <option value="back_skirt_r">Юбка зад — Правый бок</option>
+                        <option value="back_skirt_l">Юбка зад — Левый бок</option>
+                    </optgroup>
+                                        <optgroup label="Брюки и Низ ног">
+                        <option value="leg_front_r">Брюки — Правая перед</option>
+                        <option value="leg_front_l">Брюки — Левая перед</option>
+                        <option value="leg_back_r">Брюки — Правая сзади</option>
+                        <option value="leg_back_l">Брюки — Левая сзади</option>
+                        <option value="ankle_right">Низ ноги П — Щиколотка (манжета)</option>
+                        <option value="ankle_left">Низ ноги Л — Щиколотка (манжета)</option>
+                    </optgroup>
+                    <optgroup label="Рукав Левый и Манжета">
+                        <option value="arm_left">Рукав Л — Середина (втачной)</option>
+                        <option value="arm_left_front">Рукав Л — Передняя половинка</option>
+                        <option value="arm_left_back">Рукав Л — Задняя половинка</option>
+                        <option value="cuff_left">Манжета Л — Запястье</option>
+                    </optgroup>
+                    <optgroup label="Рукав Правый и Манжета">
+                        <option value="arm_right">Рукав П — Середина (втачной)</option>
+                        <option value="arm_right_front">Рукав П — Передняя половинка</option>
+                        <option value="arm_right_back">Рукав П — Задняя половинка</option>
+                        <option value="cuff_right">Манжета П — Запястье</option>
+                    </optgroup>
+                </select>
+
+                <div class="fitting-3d-actions">
+                    <button type="button" onclick="placeSelectedPatternFromDropdown()" style="background: #e96a96; color: #fff;">Посадить деталь ⬇</button>
+                </div>
+
+
+               
+                <div class="fitting-3d-actions">
+                    <button type="button" onclick="removeSelected3dGarmentPiece()">Убрать деталь</button>
+                    <button type="button" onclick="clearAll3dGarmentPieces()">Очистить 3D</button>
+                </div>
+            </div>
+                          
+                              <div class="fitting-3d-section-title" style="margin-top: 4px;">Физика ткани:</div>
+              <select id="fitting-fabric-preset" onchange="onFabricPresetChange()">
+                  <option value="cotton">Хлопок / Бязь (средняя)</option>
+                  <option value="silk">Шёлк / Шифон (мягкая драпировка)</option>
+                  <option value="denim">Деним / Драп (жёсткая форма)</option>
+              </select>
+                                           <div class="fitting-3d-actions">
+                  <button type="button" id="btn-pin-waist-top" onclick="toggleWaistTopPins()">Булавки: Все </button>
+              </div>
+              <div id="fitting-3d-pins-list" style="display: flex; flex-direction: column; gap: 3px; max-height: 95px; overflow-y: auto; background: rgba(255,255,255,0.75); border: 1px solid rgba(233,106,150,0.3); border-radius: 8px; padding: 5px 7px; font-size: 11px;">
+                  <span style="color: #888; text-align: center;">Наденьте детали для выбора булавок</span>
+              </div>
+
+
+              <div class="fitting-3d-actions">
+                  <button type="button" id="btn-toggle-3d-sim" onclick="toggle3dClothSimulation()" style="background: #d81b60; color: #fff;">Симуляция ▶</button>
+                  <button type="button" onclick="reset3dGarmentPositions()">Сброс посадки</button>
+                  <button type="button" id="btn-toggle-cloth-grab" onclick="toggle3dClothGrabMode()">Взаимодействие с тканью</button>
+                   
+              </div>
+
+                <div class="fitting-3d-section-title" style="margin-top: 4px;">Режим отображения 3D:</div>
+                <select id="fitting-render-mode" onchange="on3dRenderModeChange()">
+                    <option value="solid">Ткань</option>
+                    <option value="translucent">Полупрозрачный</option>
+                    <option value="stress">Карта натяжения</option>
+                </select>
+                <div id="fitting-stress-legend" style="display: none; flex-direction: column; gap: 3px; background: rgba(255,255,255,0.8); padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(233,106,150,0.35);">
+                    <div style="height: 8px; border-radius: 4px; background: linear-gradient(90deg, #1e88e5 0%, #43a047 45%, #fdd835 75%, #e53935 100%);"></div>
+                    <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: bold; color: #4a2c38;">
+                        <span>Свободно</span>
+                        <span>Норма</span>
+                        <span>Натяжение</span>
+                    </div>
+                </div>
+
+
+
+            <div class="fitting-3d-hint">
+                ЛКМ — вращение • Колёсико — зум • ПКМ — сдвиг
+            </div>
+        </div>
+    </div>
+</div>
+</div> <!-- Конец workspace-split-wrapper -->
+
 <!-- МОДАЛЬНОЕ ОКНО: ПАРАМЕТРЫ СОЗДАВАЕМОГО ЛЕКАЛА -->
 <div id="pattern-params-overlay" class="modal-overlay">
 <div class="modal-window" style="width: 340px;">
@@ -429,33 +678,49 @@
 <label>Припуск на шов (см):</label>
 <input type="number" id="pattern-seam-allowance" value="1.0" min="0" step="0.1">
 </div>
+      
 </div>
 <div style="display: flex; gap: 8px;">
 <div class="form-group" style="flex: 2;">
 <label>Нить основы (угол к OX ➔):</label>
 <input type="number" id="pattern-grain-angle" value="90">
 </div>
-<div class="form-group" style="flex: 1;">
-<label>Ед. изм:</label>
-<select id="pattern-param-unit">
-<option value="cm">см</option>
-<option value="mm">мм</option>
-<option value="m">м</option>
-</select>
+
+
+
 </div>
-</div>
+<div id="pattern-fold-group" class="checkbox-group" style="margin: 0; display: none; align-items: center; gap: 8px;">
+                    <input type="checkbox" id="pattern-mirror-fold" style="width: 16px; height: 16px; margin: 0; cursor: pointer;">
+                    <label for="pattern-mirror-fold" style="margin: 0; cursor: pointer;">Отзеркалить деталь от сгиба</label>
+                </div>
+
+
 <div class="info-box" style="font-size: 10px; background: #f3e5f5; border-left-color: #9C27B0; color: #4a148c;">
  <b>Управление стрелками направления:</b><br>
 Поле угла нити поддерживает быстрые клавиши: <span class="key-badge">W/A/S/D</span>
 или стрелочки клавиатуры для моментального разворота на 0°, 90°, 180° и 270°. </div>
-            <div class="checkbox-group" style="margin-top: 12px; display: flex; align-items: center; gap: 8px;">
-                <input type="checkbox" id="pattern-has-darts" style="width: 16px; height: 16px; cursor: pointer;">
-                <label for="pattern-has-darts" style="color: #9C27B0; font-weight: bold; cursor: pointer; font-size: 13px; user-select: none;">Построить внутренний контур (вытачки)</label>
+                        <div style="display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 12px;">
+                <div class="checkbox-group" style="margin: 0; display: flex; align-items: center; gap: 8px;">
+                    <input type="checkbox" id="pattern-has-notches" style="width: 16px; height: 16px; margin: 0; cursor: pointer;">
+                    <label for="pattern-has-notches" style="margin: 0; cursor: pointer;">Добавить надсечки</label>
+                </div>
+                                <div class="checkbox-group" style="margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <input type="checkbox" id="pattern-has-darts" style="width: 16px; height: 16px; margin: 0; cursor: pointer;">
+                        <label for="pattern-has-darts" style="margin: 0; cursor: pointer;">Построить внутренний контур (вытачки)</label>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 5px;">
+                        <label for="pattern-darts-count" style="margin: 0; white-space: nowrap;">Количество:</label>
+                        <input type="number" id="pattern-darts-count" value="1" min="1" max="20" style="width: 48px; padding: 3px 6px; text-align: center;">
+                    </div>
+                </div>
+
             </div>
-<div class="modal-buttons">
-<button class="btn-cancel" onclick="closePatternParamsModal(false)">Отмена</button>
-<button class="btn-confirm" style="background:#9C27B0;" onclick="closePatternParamsModal(true)">Сохранить деталь</button>
-</div>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; width: 100%; margin-top: 14px;">
+                <button class="btn-cancel" onclick="closePatternParamsModal(false)">Отмена</button>
+                <button class="btn-confirm" style="background:#9C27B0;" onclick="closePatternParamsModal(true)">Сохранить деталь</button>
+            </div>
+
 </div>
 </div>
 <!-- ШВЕЙНОЕ МОДАЛЬНОЕ ОКНО ДЛЯ РАЗБИЕНИЯ ЛИНИЙ -->
@@ -536,6 +801,20 @@
 </div>
 </div>
 <!-- МОДАЛЬНОЕ ОКНО УДАЛЕНИЯ ТОЧКИ -->
+ <div id="clear-all-confirm-overlay" class="modal-overlay" style="display: none;">
+    <div class="modal-window" style="width: 340px;">
+        <h3 style="color: #880e4f; margin-bottom: 8px;">Очистить весь проект?</h3>
+        <div style="font-size: 12.5px; color: #4a2c38; line-height: 1.45; margin-bottom: 14px;">
+            Все точки, кривые, созданные лекала, швы сшивания и раскладка на текущем листе будут безвозвратно удалены.<br><br>
+            <b>Вы уверены, что хотите продолжить?</b>
+        </div>
+        <div class="modal-actions" style="display: flex; gap: 8px; justify-content: flex-end;">
+            <button type="button" class="btn-cancel" onclick="closeClearAllConfirmModal(false)">Отмена (Esc)</button>
+            <button type="button" class="btn-confirm" onclick="closeClearAllConfirmModal(true)" style="background: linear-gradient(135deg, #ff5252, #d32f2f); color: #fff;">Да, удалить всё</button>
+        </div>
+    </div>
+</div>
+
 <div id="delete-node-overlay" class="modal-overlay">
 <div class="modal-window" style="width: 320px;">
 <h3 style="margin: 0 0 5px 0; font-size: 15px; color: #e53935;">Удаление точки чертежа</h3>
@@ -716,7 +995,7 @@ v4.5</h3>
 <div id="help-modal-overlay" class="modal-overlay" onclick="if(event.target===this) closeHelpModal()">
   <div class="modal-window manual-modal-window">
     <div class="manual-header">
-      <img src="assets/logo.png" alt="Алька CAD" class="manual-logo">
+      
       <div>
         <h2>Руководство пользователя «Алька CAD»</h2>
         <p class="manual-subtitle">Полный цикл швейного конструирования в браузере</p>
@@ -765,6 +1044,8 @@ v4.5</h3>
           <img src="assets/manual/04_connect_point.png" alt="Соединить с точкой">
           <figcaption>Замыкание контура между существующими точками (Shift)</figcaption>
         </figure>
+        <p><b>Быстрое переключение опорной точки (двойной клик)</b> — двойной клик левой кнопкой мыши по любому существующему узлу чертежа мгновенно делает его активной базовой точкой для продолжения построения без необходимости зажимать комбинацию клавиш <span class="key-badge">Shift</span> + <span class="key-badge">Ctrl</span>.</p>
+
 
         <p><strong>Точка на прямой</strong> (горячая клавиша <span class="key-badge">Q</span>) — позволяет врезать новую точку на ранее построенную прямую. При клике на линию откроется окно, где задаётся расстояние от начальной точки, после чего отрезок разобьётся на два независимых участка.</p>
         <div class="manual-grid-2">
@@ -877,11 +1158,18 @@ v4.5</h3>
 
       <h4>Раздел «Выделение», «Удаление», «Память» и «Создать лекало»</h4>
       <div class="manual-card">
-        <p><strong>Выделить элемент</strong> — выбор группы линий и кривых для переноса на заданное смещение (OX/OY), дублирования участка, масштабирования или зеркального отражения.</p>
-        <figure class="manual-figure">
-          <img src="assets/manual/17_select_element.png" alt="Выделение и зеркало участка">
-          <figcaption>Дублирование и зеркалирование выделенного участка</figcaption>
-        </figure>
+        <p><b>Выделить элемент</b> — выбор линий, дуг, кривых Безье и окружностей как поштучно кликом, так и группой, протянув прямоугольную рамку по пустому месту холста. Выделенный участок можно сразу перетаскивать мышью вместе со всеми кривыми и усиками Безье, переносить на заданное смещение (OX/OY), дублировать, масштабировать или зеркально отражать. В пульте выделения доступен ползунок и точный числовой ввод угла вращения, а также режим <b>«Отвод»</b>: после нажатия кнопки и выбора любой опорной точки внутри выделения вся конструкция поворачивается строго вокруг этой точки (удобно для конического разведения на драпировку, закрытия вытачек и отвода средних линий).</p>
+<div class="manual-grid-2">
+    <figure class="manual-figure">
+        <img src="assets/manual/17_select_element.png" alt="Выделение и зеркало участка">
+        <figcaption>Дублирование и зеркалирование выделенного участка</figcaption>
+    </figure>
+    <figure class="manual-figure">
+        <img src="assets/manual/34_subpath_pivot.png" alt="Инструмент Отвод">
+        <figcaption>Вращение выделенного участка вокруг опорной точки («Отвод»)</figcaption>
+    </figure>
+</div>
+
 
         <p><strong>Метр</strong> — поочерёдный промер длин отрезков и кривых между узлами с подсчётом общей длины ломаной.</p>
         <figure class="manual-figure">
@@ -897,13 +1185,19 @@ v4.5</h3>
 
         <p><strong>Удаление</strong> — «Удалить элемент» стирает выбранную точку, линию или окружность (при удалении промежуточного узла можно пересоединить соседей прямой или разомкнуть контур), а «Удалить все ✖» очищает лист. Отменить последнее действие можно клавишей <span class="key-badge">Z</span>.</p>
 
-        <p><strong>Память</strong> — сохранение и загрузка проектов в ячейках памяти браузера (позволяет не захламлять ПК и быстро возвращаться к работе на всех листах), а также экспорт/импорт файлов проекта (<code>.json</code>), чертежей для других САПРов (<code>.dxf</code>, загрузка <code>.dxf</code>, <code>.sm2d</code>, <code>.s2d</code>, <code>.val</code>) и картинок (<code>.png</code>, <code>.jpg</code>).</p>
+        <p><b>Память</b> — сохранение и загрузка проектов в ячейках памяти браузера (для каждого сохранения автоматически создаётся миниатюрная фотокарточка изделия, а горячие клавиши <span class="key-badge">Ctrl</span> + <span class="key-badge">S</span> / <span class="key-badge">Ctrl</span> + <span class="key-badge">Ы</span> мгновенно обновляют прогресс в текущей активной ячейке), а также экспорт/импорт файлов проекта (.json), чертежей для других САПРов (.dxf, загрузка .dxf, .sm2d, .s2d, .val) и картинок (.png, .jpg).</p>
+
         <figure class="manual-figure">
           <img src="assets/manual/20_memory_slots.png" alt="Менеджер сохранения">
           <figcaption>Менеджер сохранения проектов в ячейках памяти</figcaption>
         </figure>
 
-        <p><strong>Создать лекало</strong> — последовательный обход узлов по замкнутому контуру для превращения участка чертежа в деталь. В появившемся окне задаются название, изделие, размер, материал, количество деталей, величина припуска и угол нити основы. Также можно построить <strong>внутренний контур (вытачку)</strong> без припуска: если нужно, чтобы стороны вытачки доходили до края припуска детали, дважды кликните ЛКМ по стороне вытачки, обращённой к нужному срезу.</p>
+        <p><b>Создать лекало</b> — последовательный обход узлов по замкнутому контуру для превращения участка чертежа в деталь. Двойной клик по прямой линии во время обводки делает её осью сгиба: в окне параметров можно поставить галочку <b>«Отзеркалить деталь от сгиба»</b>, чтобы автоматически развернуть половинку в цельную симметричную деталь вместе с вытачками, либо оставить половинку со сгибом (припуск на линии сгиба обнуляется автоматически). В окне детали также задаются название, изделие, размер, материал, количество, величина припуска, угол нити основы, контрольные надсечки и <b>внутренние контуры (вытачки)</b> (двойной клик ЛКМ по стороне вытачки выводит её стороны на край припуска).</p>
+        <figure class="manual-figure">
+    <img src="assets/manual/36_fold_mirror.png" alt="Разворот детали от сгиба">
+    <figcaption>Симметричная деталь, развёрнутая от линии сгиба</figcaption>
+</figure>
+
         <div class="manual-grid-2">
           <figure class="manual-figure">
             <img src="assets/manual/21_create_pattern.png" alt="Параметры нового лекала">
@@ -914,6 +1208,9 @@ v4.5</h3>
             <figcaption>Готовая деталь с вытачкой, выходящей на край припуска</figcaption>
           </figure>
         </div>
+        <div class="manual-card">
+    
+
       </div>
 
       <h3>✂ Лист «Лекала»</h3>
@@ -935,6 +1232,42 @@ v4.5</h3>
           <figcaption>Настройка ширины рулона, комплектов и парного кроя</figcaption>
         </figure>
       </div>
+      <div class="manual-card">
+    <h4>Редактирование лекал и расчётная градация (ЦОТШЛ)</h4>
+    <p><b>Меню «Изменить лекало»</b> объединяет инструменты доработки готовых деталей:</p>
+    <p>— <b>«Корректировать лекало»</b> возвращает выбранную деталь на лист «Чертеж» с подсвеченным контуром и вытачками. Можно подвинуть любые узлы или усики кривых, а затем нажать <b>«Обновить»</b>, чтобы пересчитать геометрию лекала на месте без создания дубликата.</p>
+    <p>— <b>«Перенести на чертеж»</b> выполняет обратное преобразование готового лекала в редактируемый чертёж с автоматическим распознаванием прямых и кривых Безье.</p>
+    <p>— <b>«Изменить параметры»</b> позволяет в любой момент поменять название, припуск, направление нити основы, развернуть или вернуть сгиб детали, а также добавить или удалить надсечки и вытачки.</p>
+    <p><b>Расчётная градация (ЦОТШЛ)</b> — профессиональная градация по межразмерным приращениям ЦОТШЛ для основных групп изделий (плечевое изделие, втачной рукав, юбка, брюки, воротник). Конструктор пошагово отмечает конструктивные участки детали на чертеже, выбирает целевые размеры ГОСТ и при необходимости корректирует приращения по осям X и Y в таблице.</p>
+    <div class="manual-grid-2">
+        <figure class="manual-figure">
+            <img src="assets/manual/37_contour_edit.png" alt="Корректировка контура лекала">
+            <figcaption>Редактирование контура и вытачек готового лекала на чертеже</figcaption>
+        </figure>
+        <figure class="manual-figure">
+            <img src="assets/manual/38_cotshl_grading.png" alt="Расчётная градация ЦОТШЛ">
+            <figcaption>Таблица межразмерных приращений расчётной градации ЦОТШЛ</figcaption>
+        </figure>
+    </div>
+</div>
+
+<div class="manual-card">
+    <h4>3D-Примерка на скульптурном манекене</h4>
+    <p><b>Сшивание срезов</b> — позволяет виртуально сшить детали перед примеркой на манекене. Кликните по первому срезу (шву или краю припуска), затем по парному срезу (зажатый <span class="key-badge">Ctrl</span> меняет направление сшивания, а зажатый <span class="key-badge">Shift</span> позволяет сшивать только часть среза). Двойной клик по линии шва удаляет его.</p>
+    <p><b>3D-Манекен и физическая симуляция ткани</b> — открывает справа окно трёхмерного скульптурного манекена с настройкой 19 антропометрических мерок (ЦНИИШП / ГОСТ) или быстрым выбором типового размера (42–52). Выберите лекало и зону посадки на теле (полочка, спинка, рукава, манжеты, шея, капюшон, юбка, брюки) или кликните по синей точке крепления прямо на манекене.</p>
+    <p><b>Симуляция и взаимодействие с тканью:</b> выберите свойства материала (хлопок, шёлк, деним), зафиксируйте нужные срезы булавками и нажмите <b>«Симуляция»</b> для расчёта гравитации и облегания. Инструмент <b>«Взаимодействие с тканью»</b> позволяет схватить мышью любую складку на 3D-манекене и поправить посадку вручную. Режим <b>«Карта натяжения»</b> подсвечивает участки излишнего натяжения или свободы облегания.</p>
+    <div class="manual-grid-2">
+        <figure class="manual-figure">
+            <img src="assets/manual/39_3d_sewing.png" alt="Сшивание срезов">
+            <figcaption>Разметка швов сшивания между срезами деталей</figcaption>
+        </figure>
+        <figure class="manual-figure">
+            <img src="assets/manual/40_3d_fitting.png" alt="3D-примерка на манекене">
+            <figcaption>Физическая 3D-примерка изделия на скульптурном манекене</figcaption>
+        </figure>
+    </div>
+</div>
+
 
       <h3>🧵 Лист «Раскладка»</h3>
       <div class="manual-card">
@@ -951,6 +1284,22 @@ v4.5</h3>
             <figcaption>Готовый многостраничный PDF с рамками склейки</figcaption>
           </figure>
         </div>
+        <div class="manual-card">
+    <h4>Параметры настила и экспорт для плоттера (PLT)</h4>
+    <p>Менять ширину рулона, длину настила, количество комплектов и галочки парного зеркального кроя можно прямо на листе «Раскладка» кнопкой <b>«Параметры настила»</b>. Положение разложенных вручную или автоматически деталей сохраняется при переключении между листами.</p>
+    <p>В выпадающем меню <b>«Сохранение»</b> помимо печати на листах A4/A3 и выгрузки в векторный формат <span class="key-badge">SVG</span> или картинку <span class="key-badge">PNG</span> доступен экспорт в производственный формат плоттера <b>HPGL (.plt)</b> с векторными подписями деталей, надсечками и вытачками.</p>
+</div>
+
+<h3>Сообщество «Алька CAD»</h3>
+<div class="manual-card">
+    <p><b>Облачная библиотека проектов (кнопка «Сообщество»)</b> — открывает общую ленту конструкций, опубликованных пользователями САПРа. Любой проект можно посмотреть в галерее (со снимками листов «Чертеж», «Лекала», «Раскладка», «3D-манекен» и фото отшитого изделия) и в один клик загрузить к себе в редактор для пошива или доработки.</p>
+    <p>Во вкладке <b>«+ Опубликовать проект»</b> конструктор может поделиться собственной разработкой, прикрепив автоматически снятые программой скриншоты всех листов.</p>
+    <figure class="manual-figure">
+        <img src="assets/manual/41_community_feed.png" alt="Сообщество Алька CAD">
+        <figcaption>Лента проектов в облачной библиотеке «Сообщество Алька CAD»</figcaption>
+    </figure>
+</div>
+
       </div>
 
       <div class="manual-dedication">
@@ -965,6 +1314,80 @@ v4.5</h3>
     </div>
     </div>
 </div>
+<div id="prop-grading-scenario-overlay" class="modal-overlay" style="display: none;">
+    <div class="modal-window" style="width: 380px;">
+        <h3 style="margin-top: 0; color: #880e4f;">Расчётная градация (ЦОТШЛ)</h3>
+        <div id="prop-grading-selected-piece" style="font-size: 12px; color: #4a2c38; margin-bottom: 10px;"></div>
+        <label style="font-size: 12px; font-weight: bold; color: #4a2c38; display: block; margin-bottom: 6px;">Выберите сценарий:</label>
+                <select id="prop-grading-scenario-select" style="width: 100%; padding: 7px; border-radius: 8px; border: 1px solid #e1becb; font-size: 13px; margin-bottom: 10px;">
+            <option value="shoulder_bodice">Плечевое изделие</option>
+            <option value="set_in_sleeve">Втачной рукав</option>
+            <option value="skirt">Юбка (прямая / расклешённая)</option>
+            <option value="trousers">Брюки (передняя / задняя половинка)</option>
+            <option value="collar">Воротник (отложной / стойка)</option>
+        </select>
+
+        <div class="info-box" style="font-size: 11px; margin-bottom: 12px;">
+            После нажатия «Начать разметку» откроется лист «Чертеж». Поочерёдно выделяйте конструктивные участки детали (горловину, плечо, пройму, бок, низ). Для перехода дальше или пропуска участка нажимайте <b>Enter</b>.
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px;">
+            <button class="btn-cancel" onclick="closePropGradingScenarioModal()">Отмена</button>
+            <button class="btn-confirm" style="background: #9C27B0;" onclick="startPropGradingMarking()">Начать разметку</button>
+        </div>
+    </div>
+</div>
+
+<div id="prop-grading-step-banner" style="display: none; position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 95; background: rgba(255, 242, 246, 0.94); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.8); border-left: 5px solid #9C27B0; border-radius: 14px; padding: 10px 16px; box-shadow: 0 10px 28px rgba(136, 14, 79, 0.18); flex-direction: column; gap: 6px; min-width: 420px; max-width: 90vw;">
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+        <span id="prop-grading-step-counter" style="font-size: 11px; font-weight: bold; color: #880e4f; text-transform: uppercase;">Шаг 1 из 5</span>
+        <button onclick="cancelPropGradingMarking()" style="background: transparent; border: none; color: #880e4f; font-size: 12px; cursor: pointer; padding: 0;">Отмена (Esc)</button>
+    </div>
+    <div id="prop-grading-step-title" style="font-size: 14px; font-weight: bold; color: #4a2c38;">Выделите горловину</div>
+    <div id="prop-grading-step-hint" style="font-size: 11px; color: #6d4c58;">Кликайте по прямым и кривым на чертеже. Нажмите Enter для перехода дальше или пропуска участка.</div>
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 2px;">
+        <span id="prop-grading-step-count" style="font-size: 11px; color: #ad1457; font-weight: bold;">Выделено элементов: 0</span>
+        <button onclick="advancePropGradingStep()" style="padding: 4px 12px; font-size: 12px; background: #9C27B0; color: #fff; border: none; border-radius: 8px; cursor: pointer;">Далее / Пропустить (Enter)</button>
+    </div>
+</div>
+
+<div id="prop-grading-result-overlay" class="modal-overlay" style="display: none;">
+    <div class="modal-window" style="width: 460px; max-height: 90vh; overflow-y: auto;">
+        <h3 style="margin-top: 0; color: #880e4f;">Параметры расчётной градации (ЦОТШЛ)</h3>
+        <div id="prop-grading-result-info" style="font-size: 12px; color: #4a2c38; margin-bottom: 10px;"></div>
+
+        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+            <label style="font-size: 12px; font-weight: bold; color: #4a2c38;">Базовый размер:</label>
+            <input type="number" id="prop-grading-base-size" value="44" min="20" max="100" step="2" onchange="updatePropGradingPreview()" style="width: 70px; padding: 4px 8px;">
+        </div>
+
+        <label style="font-size: 12px; font-weight: bold; color: #4a2c38; display: block; margin-bottom: 6px;">Выберите целевые размеры (ГОСТ):</label>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+            <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;"><input type="checkbox" class="prop-grade-size-cb" value="40" onchange="updatePropGradingPreview()"> 40</label>
+            <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;"><input type="checkbox" class="prop-grade-size-cb" value="42" onchange="updatePropGradingPreview()"> 42</label>
+            <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;"><input type="checkbox" class="prop-grade-size-cb" value="44" onchange="updatePropGradingPreview()"> 44</label>
+            <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;"><input type="checkbox" class="prop-grade-size-cb" value="46" onchange="updatePropGradingPreview()"> 46</label>
+            <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;"><input type="checkbox" class="prop-grade-size-cb" value="48" onchange="updatePropGradingPreview()"> 48</label>
+            <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;"><input type="checkbox" class="prop-grade-size-cb" value="50" onchange="updatePropGradingPreview()"> 50</label>
+            <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;"><input type="checkbox" class="prop-grade-size-cb" value="52" onchange="updatePropGradingPreview()"> 52</label>
+            <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;"><input type="checkbox" class="prop-grade-size-cb" value="54" onchange="updatePropGradingPreview()"> 54</label>
+        </div>
+        <div style="margin-bottom: 10px;">
+            <input type="text" id="prop-grading-custom-sizes" placeholder="Или укажите свои размеры через запятую (например: 38, 56)" oninput="updatePropGradingPreview()" style="width: 100%; padding: 5px 8px; font-size: 12px;">
+        </div>
+
+        <label style="font-size: 12px; font-weight: bold; color: #4a2c38; display: block; margin-bottom: 6px;">Таблица приращений ЦОТШЛ на 1 шаг (+2 ед., в см):</label>
+        <div id="prop-grading-zones-table" style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; background: rgba(255,255,255,0.65); padding: 8px; border-radius: 10px;"></div>
+
+        <div id="prop-grading-preview" class="info-box" style="font-size: 11px; margin-bottom: 12px;"></div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 8px;">
+            <button class="btn-cancel" onclick="closePropGradingResultModal(false)">Отмена</button>
+            <button class="btn-confirm" style="background: #9C27B0;" onclick="closePropGradingResultModal(true)">Построить градацию</button>
+        </div>
+    </div>
+</div>
+
+
 <!-- МОДАЛЬНОЕ ОКНО ЛИНЕЙНОЙ ГРАДАЦИИ ЛЕКАЛ -->
 <div id="grading-modal-overlay" class="modal-overlay">
     <div class="modal-window" style="width: 410px;">
@@ -1184,6 +1607,31 @@ v4.5</h3>
         </div>
     </div>
 </div>
+<!-- ПЛАВАЮЩАЯ МОДАЛКА ИНСТРУМЕНТА «СШИВАНИЕ» -->
+<div id="sewing-3d-window" class="drag-panel" style="display: none; top: 75px; left: 20px; width: 285px; z-index: 45;">
+    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+        <span>Сшивание срезов</span>
+        <button type="button" onclick="toggle3dSewingMode()" style="background: rgba(255,255,255,0.25); border: none; color: #fff; border-radius: 6px; padding: 2px 7px; cursor: pointer; font-weight: bold;">✖</button>
+    </div>
+    <div style="padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #4a2c38;">
+        <div style="font-size: 11px; color: #7a4b5c; line-height: 1.35;">
+            • Кликните <b>1-й срез</b> (шов или край припуска), затем <b>2-й срез</b>.<br>
+            • <b>Двойной клик</b> по линии шва или стежкам удаляет шов.
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #880e4f;">
+            <span>Активные швы:</span>
+            <span id="lbl-3d-seams-count">0</span>
+        </div>
+        <div id="sewing-3d-seams-list" style="max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; background: rgba(255,255,255,0.65); border: 1px solid rgba(233,106,150,0.3); border-radius: 10px; padding: 6px;">
+            <div style="color: #999; text-align: center; font-size: 11px;">Нет созданных швов</div>
+        </div>
+        <div class="fitting-3d-actions">
+            <button type="button" onclick="undoLast3dSeam()">Отменить последний</button>
+            <button type="button" onclick="clearAll3dSeams()">Очистить все</button>
+        </div>
+    </div>
+</div>
+
 <script>
   if (window.NL_MODE) {
     const desktopBtn = document.getElementById('download-desktop-btn');
@@ -1203,5 +1651,14 @@ v4.5</h3>
 <script src="js/dxf-io.js"></script>
 <script src="js/nesting-pdf.js"></script>
 <script src="js/digitizer.js"></script>
+<!-- ПОДКЛЮЧЕНИЕ 3D-ДВИЖКА ПРИМЕРКИ (CLO 3D MODE) -->
+<script src="js/vendor/three.min.js"></script>
+<script src="js/vendor/OrbitControls.js"></script>
+<script src="js/3d-mannequin.js"></script>
+<script src="js/3d-cloth.js"></script>
+<script src="js/3d-fitting.js"></script>
+<script src="js/community.js"></script>
+
+
 </body>
 </html>

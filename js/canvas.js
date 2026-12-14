@@ -261,7 +261,9 @@ function draw() {
                             ctx.moveTo(parent.x, parent.y); ctx.bezierCurveTo(c.cpX, c.cpY, c.cp2X, c.cp2Y, pt.x, pt.y);
                             ctx.stroke();
                             const activePt = fixedParentPoint || points[points.length - 1];
-                            if (activePt === pt && !deleteMode && !isInCreationPath) {
+const isEditingCurve = typeof editingPatternTemplateId !== 'undefined' && editingPatternTemplateId && isInCreationPath;
+if ((activePt === pt && !deleteMode && !isInCreationPath) || isEditingCurve) {
+
                                 ctx.beginPath(); ctx.strokeStyle = '#f48fb1'; ctx.lineWidth = 1 / zoom;
                                 ctx.moveTo(parent.x, parent.y); ctx.lineTo(c.cpX, c.cpY); ctx.moveTo(pt.x, pt.y);
                                 ctx.lineTo(c.cp2X, c.cp2Y); ctx.stroke();
@@ -465,6 +467,24 @@ function draw() {
             ctx.font = "bold 12px Arial";
             ctx.fillText(pt.name, pt.x + 10 / zoom, pt.y - 10 / zoom);
         });
+                // Подсветка отрезка сгиба детали пунктиром при обводке контура
+        if (typeof patternCreationActive !== 'undefined' && patternCreationActive && typeof patternFoldSegment !== 'undefined' && patternFoldSegment) {
+            const f1 = points.find(p => p.name === patternFoldSegment.start);
+            const f2 = points.find(p => p.name === patternFoldSegment.end);
+            if (f1 && f2) {
+                ctx.save();
+                ctx.strokeStyle = '#ff6d00';
+                ctx.lineWidth = 4.5 / zoom;
+                ctx.setLineDash([10 / zoom, 6 / zoom]);
+                ctx.beginPath();
+                ctx.moveTo(f1.x, f1.y);
+                ctx.lineTo(f2.x, f2.y);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+
                 // Подсветка сторон вытачки, отмеченных двойным кликом для продления до припуска
         if (typeof dartCreationActive !== 'undefined' && dartCreationActive && typeof dartExtendSegments !== 'undefined' && dartExtendSegments.length > 0) {
             ctx.save();
@@ -483,6 +503,162 @@ function draw() {
             });
             ctx.restore();
         }
+        // Отрисовка Т-образных надсечек во внутрь изделия в режиме постановки надсечек
+        if (typeof notchCreationActive !== 'undefined' && notchCreationActive && activeTemplateForNotch && activeTemplateForNotch.notches) {
+            const center = activeTemplateForNotch.pivotCenter;
+            const mirrorOX = document.getElementById('pattern-mirror-ox')?.checked || false;
+            const mirrorOY = document.getElementById('pattern-mirror-oy')?.checked || false;
+            const stemLen = 0.8 * PIXELS_PER_CM;
+            const capHalf = 0.35 * PIXELS_PER_CM;
+
+            ctx.save();
+            ctx.strokeStyle = '#d81b60';
+            ctx.lineWidth = 2.2 / zoom;
+
+            activeTemplateForNotch.notches.forEach(n => {
+                let lx = n.x, ly = n.y, nx = n.nx, ny = n.ny;
+                if (mirrorOX) { ly = -ly; ny = -ny; }
+                if (mirrorOY) { lx = -lx; nx = -nx; }
+
+                const wx = center.x + lx;
+                const wy = center.y + ly;
+                const tipX = wx + nx * stemLen;
+                const tipY = wy + ny * stemLen;
+                const tx = -ny;
+                const ty = nx;
+
+                ctx.beginPath();
+                ctx.moveTo(wx, wy);
+                ctx.lineTo(tipX, tipY);
+                ctx.moveTo(tipX - tx * capHalf, tipY - ty * capHalf);
+                ctx.lineTo(tipX + tx * capHalf, tipY + ty * capHalf);
+                ctx.stroke();
+            });
+            ctx.restore();
+        }
+
+        if (typeof propGradingState !== 'undefined' && propGradingState.active) {
+            const drawPropLinesList = (linesArr, strokeColor, lineWidthPx, dashed) => {
+                if (!linesArr || linesArr.length === 0) return;
+                ctx.save();
+                ctx.strokeStyle = strokeColor;
+                ctx.lineWidth = lineWidthPx / zoom;
+                if (dashed) ctx.setLineDash([8 / zoom, 5 / zoom]);
+
+                linesArr.forEach(l => {
+                    const c = curves.find(curve =>
+                        (curve.start === l.start && curve.end === l.end) ||
+                        (curve.start === l.end && curve.end === l.start)
+                    );
+                    if (c && typeof getLineSegments === 'function') {
+                        const segs = getLineSegments(c);
+                        if (segs && segs.length > 0) {
+                            ctx.beginPath();
+                            ctx.moveTo(segs[0].x1, segs[0].y1);
+                            segs.forEach(s => ctx.lineTo(s.x2, s.y2));
+                            ctx.stroke();
+                            return;
+                        }
+                    }
+                    const p1 = points.find(p => p.name === l.start);
+                    const p2 = points.find(p => p.name === l.end);
+                    if (p1 && p2) {
+                        ctx.beginPath();
+                        ctx.moveTo(p1.x, p1.y);
+                        ctx.lineTo(p2.x, p2.y);
+                        ctx.stroke();
+                    }
+                });
+                ctx.restore();
+            };
+
+            propGradingState.completedZones.forEach(z => {
+                drawPropLinesList(z.lines, 'rgba(156, 39, 176, 0.55)', 3.5, true);
+            });
+            drawPropLinesList(propGradingState.currentLines, '#d81b60', 4.5, false);
+        }
+        // Подсветка вытачек редактируемого лекала на листе «Чертеж»
+        if (typeof editingPatternTemplateId !== 'undefined' && editingPatternTemplateId && typeof editingPatternDartGroups !== 'undefined' && editingPatternDartGroups.length > 0) {
+            ctx.save();
+            ctx.strokeStyle = '#ff1744';
+            ctx.lineWidth = 3.5 / zoom;
+            ctx.setLineDash([7 / zoom, 5 / zoom]);
+            editingPatternDartGroups.forEach(dGrp => {
+                const nList = dGrp.nodeNames || new Array();
+                if (nList.length < 3) return;
+                ctx.beginPath();
+                nList.forEach((nName, idx) => {
+                    const pt = points.find(p => p.name === nName);
+                    if (pt) {
+                        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+                        else ctx.lineTo(pt.x, pt.y);
+                    }
+                });
+                ctx.closePath();
+                ctx.stroke();
+            });
+            ctx.restore();
+        }
+      // Отрисовка усиков управления у выделенных кривых Безье в режиме «Выделение»
+      if (typeof selectLinesMode !== 'undefined' && selectLinesMode && typeof selectedDesignLines !== 'undefined' && selectedDesignLines.length > 0) {
+          curves.forEach(c => {
+              if (c.type !== 'bezier') return;
+              const isSel = selectedDesignLines.some(l =>
+                  !l.isCircle && ((l.start === c.start && l.end === c.end) || (l.start === c.end && l.end === c.start))
+              );
+              if (!isSel) return;
+              const pS = points.find(p => p.name === c.start);
+              const pE = points.find(p => p.name === c.end);
+              if (!pS || !pE) return;
+
+              ctx.save();
+              ctx.beginPath();
+              ctx.strokeStyle = '#e96a96';
+              ctx.lineWidth = 1.2 / zoom;
+              ctx.moveTo(pS.x, pS.y);
+              ctx.lineTo(c.cpX, c.cpY);
+              ctx.moveTo(pE.x, pE.y);
+              ctx.lineTo(c.cp2X, c.cp2Y);
+              ctx.stroke();
+
+              ctx.fillStyle = '#880e4f';
+              ctx.fillRect(c.cpX - 4 / zoom, c.cpY - 4 / zoom, 8 / zoom, 8 / zoom);
+              ctx.fillRect(c.cp2X - 4 / zoom, c.cp2Y - 4 / zoom, 8 / zoom, 8 / zoom);
+              ctx.restore();
+          });
+      }
+
+      // Отрисовка рамки выделения (Marquee) при протягивании ЛКМ по пустому месту
+          // Подсветка опорной точки отвода (вращения) в режиме «Выделение»
+    if (typeof selectLinesMode !== 'undefined' && selectLinesMode && typeof subpathPivotNodeName !== 'undefined' && subpathPivotNodeName) {
+        const pPivot = points.find(p => p.name === subpathPivotNodeName);
+        if (pPivot) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(pPivot.x, pPivot.y, 13 / zoom, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 109, 0, 0.22)';
+            ctx.fill();
+            ctx.strokeStyle = '#ff6d00';
+            ctx.lineWidth = 2.2 / zoom;
+            ctx.stroke();
+            ctx.restore();
+        }
+    }
+
+      if (typeof isMarqueeSelecting !== 'undefined' && isMarqueeSelecting) {
+          const rx = Math.min(marqueeStartWorld.x, marqueeCurrentWorld.x);
+          const ry = Math.min(marqueeStartWorld.y, marqueeCurrentWorld.y);
+          const rw = Math.abs(marqueeCurrentWorld.x - marqueeStartWorld.x);
+          const rh = Math.abs(marqueeCurrentWorld.y - marqueeStartWorld.y);
+          ctx.save();
+          ctx.fillStyle = 'rgba(233, 106, 150, 0.12)';
+          ctx.strokeStyle = '#d81b60';
+          ctx.lineWidth = 1.5 / zoom;
+          ctx.setLineDash([5 / zoom, 4 / zoom]);
+          ctx.fillRect(rx, ry, rw, rh);
+          ctx.strokeRect(rx, ry, rw, rh);
+          ctx.restore();
+      }
 
         drawExtraLines();
 
@@ -584,10 +760,15 @@ function draw() {
             ctx.setLineDash([6 / zoom, 4 / zoom]); ctx.stroke(); ctx.setLineDash([]);
 
 
-            ctx.beginPath();
-            let polyWithAllowance = calculatePolygonAllowance(drawPoints, tpl.seamAllowance);
+                        ctx.beginPath();
+            const curAngleForFold = (currentWorkScreen === 'layout') ? (inst.rotation + (90 - tpl.grainAngle)) : 0;
+            const absFoldEdge = typeof getTransformedFoldEdge === 'function'
+                ? getTransformedFoldEdge(tpl, inst, localCenter, curAngleForFold * Math.PI / 180)
+                : null;
+            let polyWithAllowance = calculatePolygonAllowance(drawPoints, tpl.seamAllowance, absFoldEdge);
             let clockSum = 0; for(let i=0; i<drawPoints.length; i++) { let p1=drawPoints[i]; let p2=drawPoints[(i+1)%drawPoints.length]; clockSum += (p2.x-p1.x)*(p2.y+p1.y); }
-            if (clockSum > 0) polyWithAllowance = calculatePolygonAllowance(drawPoints.slice().reverse(), tpl.seamAllowance);
+            if (clockSum > 0) polyWithAllowance = calculatePolygonAllowance(drawPoints.slice().reverse(), tpl.seamAllowance, absFoldEdge);
+
             polyWithAllowance.forEach((pt, idx) => { if (idx === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y); });
             ctx.closePath();
             ctx.strokeStyle = isSelected ? '#880e4f' : '#444444';
@@ -603,6 +784,35 @@ function draw() {
             ctx.moveTo(0, arrowLen); ctx.lineTo(-headLen * 0.5, arrowLen - headLen); ctx.moveTo(0, arrowLen); ctx.lineTo(headLen * 0.5, arrowLen - headLen);
             ctx.strokeStyle = '#333'; ctx.lineWidth = 2 / zoom; ctx.stroke();
             ctx.restore();
+            // Отрисовка Т-образных надсечек во внутрь изделия
+            if (tpl.notches && tpl.notches.length > 0) {
+                const stemLen = 0.8 * PIXELS_PER_CM;
+                const capHalf = 0.35 * PIXELS_PER_CM;
+                ctx.save();
+                ctx.strokeStyle = isSelected ? '#880e4f' : '#222222';
+                ctx.lineWidth = 1.8 / zoom;
+
+                tpl.notches.forEach(n => {
+                    const baseAbs = getAbsolutePoints([{ x: n.x, y: n.y }])[0];
+                    const tipAbs = getAbsolutePoints([{ x: n.x + n.nx * stemLen, y: n.y + n.ny * stemLen }])[0];
+                    const dirX = tipAbs.x - baseAbs.x;
+                    const dirY = tipAbs.y - baseAbs.y;
+                    const dLen = Math.hypot(dirX, dirY) || 1;
+                    const ux = dirX / dLen;
+                    const uy = dirY / dLen;
+                    const perpX = -uy;
+                    const perpY = ux;
+
+                    ctx.beginPath();
+                    ctx.moveTo(baseAbs.x, baseAbs.y);
+                    ctx.lineTo(tipAbs.x, tipAbs.y);
+                    ctx.moveTo(tipAbs.x - perpX * capHalf, tipAbs.y - perpY * capHalf);
+                    ctx.lineTo(tipAbs.x + perpX * capHalf, tipAbs.y + perpY * capHalf);
+                    ctx.stroke();
+                });
+                ctx.restore();
+            }
+
 
                         if (tpl.darts && tpl.darts.length > 0) {
                 tpl.darts.forEach(dartItem => {
@@ -716,10 +926,15 @@ function draw() {
 
         });
     }
+        if (currentWorkScreen === 'patterns' && typeof draw3dSewingOverlay === 'function') {
+            draw3dSewingOverlay(ctx, zoom);
+        }
 
         ctx.restore();
     if (currentWorkScreen === 'design') updateHudData();
     if (typeof updateActiveToolsDock === 'function') updateActiveToolsDock();
+      if (typeof positionPatternContourEditBanner === 'function') positionPatternContourEditBanner();
+
 }
 
 
@@ -796,11 +1011,22 @@ function drawExtraLines() {
             ctx.stroke();
         }
 
-        if (showDimensions) {
+                if (showDimensions) {
             ctx.font = "italic " + Math.max(9, 10 / zoom) + "px sans-serif";
             const oxAng = calculateSewingAngle(pStart.x, pStart.y, pEnd.x, pEnd.y);
             ctx.fillStyle = '#ad1457';
             ctx.fillText("OX: " + oxAng + "°", pEnd.x + 10 / zoom, pEnd.y + 13 / zoom);
+
+            // Подписываем длину в см, если линия построена через Shift (не дублируя подписи из points)
+            const isHierarchyLink = (pEnd.connect && pEnd.parentName === pStart.name) || (pStart.connect && pStart.parentName === pEnd.name);
+            if (!isHierarchyLink) {
+                const midX = c.type === 'arc' && c.cpX !== undefined ? c.cpX : (pStart.x + pEnd.x) / 2;
+                const midY = c.type === 'arc' && c.cpY !== undefined ? c.cpY : (pStart.y + pEnd.y) / 2;
+                const proxy = { parentName: c.start, name: c.end, x: pEnd.x, y: pEnd.y };
+                ctx.fillStyle = '#d81b60';
+                ctx.fillText((getCurveLength(proxy) / PIXELS_PER_CM).toFixed(1) + " см", midX + 5 / zoom, midY - 5 / zoom);
+            }
+
 
             const connectedCurve = curves.find(nc => nc !== c && (nc.start === c.start || nc.end === c.start || nc.start === c.end || nc.end === c.end));
             if (connectedCurve) {
@@ -863,13 +1089,73 @@ function initFirstPoint() {
     fixedParentPoint = null;
     curves = [];
 }
+function ensureClearAllConfirmOverlay() {
+    let overlay = document.getElementById('clear-all-confirm-overlay');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'clear-all-confirm-overlay';
+        overlay.className = 'modal-overlay';
+        overlay.style.cssText = 'display: none; z-index: 250;';
+        overlay.innerHTML = `
+            <div class="modal-window" style="width: 340px;">
+                <h3 style="color: #880e4f; margin-bottom: 8px;">Очистить весь проект?</h3>
+                <div style="font-size: 12.5px; color: #4a2c38; line-height: 1.45; margin-bottom: 14px;">
+                    Все точки, кривые, созданные лекала, швы сшивания и раскладка на текущем листе будут безвозвратно удалены.<br><br>
+                    <b>Вы уверены, что хотите продолжить?</b>
+                </div>
+                <div class="modal-actions" style="display: flex; gap: 8px; justify-content: flex-end;">
+                    <button type="button" class="btn-cancel" onclick="closeClearAllConfirmModal(false)">Отмена (Esc)</button>
+                    <button type="button" class="btn-confirm" onclick="closeClearAllConfirmModal(true)" style="background: linear-gradient(135deg, #ff5252, #d32f2f); color: #fff;">Да, удалить всё</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+    }
+    return overlay;
+}
 
-function clearCanvas() {
+function openClearAllConfirmModal() {
+    const overlay = ensureClearAllConfirmOverlay();
+    overlay.style.display = 'flex';
+}
+
+function closeClearAllConfirmModal(isConfirm) {
+    const overlay = document.getElementById('clear-all-confirm-overlay');
+    if (overlay) overlay.style.display = 'none';
+    if (isConfirm) {
+        clearCanvas(true);
+        currentStatusLog = "Весь проект очищен. Установлена новая стартовая точка A0.";
+        draw();
+    }
+}
+
+function clearCanvas(force = false) {
+    if (!force) {
+        openClearAllConfirmModal();
+        return;
+    }
+
     points = [];
     curves = [];
     circles = [];
     patternTemplates = [];
     patternInstances = [];
+        if (typeof activeSaprSlotId !== 'undefined') {
+        activeSaprSlotId = null;
+    }
+
+      if (typeof clearAll3dSeams === 'function') {
+      clearAll3dSeams();
+  } else if (typeof garmentSeams3D !== 'undefined') {
+      garmentSeams3D = [];
+  }
+  if (typeof clearAll3dGarmentPieces === 'function') {
+      clearAll3dGarmentPieces();
+  }
+  if (typeof refreshFittingPatternSelect === 'function') {
+      refreshFittingPatternSelect();
+  }
+
     cameraOffset = { x: canvas.width / 2, y: canvas.height / 2 };
     zoom = 1.0;
     initFirstPoint();
@@ -957,12 +1243,14 @@ function updateActiveToolsDock() {
     if (deleteMode) {
         activeTools.push({ id: 'delete', label: 'Удалить элемент', off: () => toggleDeleteMode() });
     }
-    if (patternCreationActive || (typeof dartCreationActive !== 'undefined' && dartCreationActive)) {
+        if (patternCreationActive || (typeof notchCreationActive !== 'undefined' && notchCreationActive) || (typeof dartCreationActive !== 'undefined' && dartCreationActive)) {
         activeTools.push({
             id: 'pattern',
-            label: 'Создать лекало',
+            label: (typeof notchCreationActive !== 'undefined' && notchCreationActive) ? 'Надсечки (Enter)' : 'Создать лекало',
             off: () => {
-                if (typeof dartCreationActive !== 'undefined' && dartCreationActive) {
+                if (typeof notchCreationActive !== 'undefined' && notchCreationActive) {
+                    finalizeNotchCreation();
+                } else if (typeof dartCreationActive !== 'undefined' && dartCreationActive) {
                     dartCreationActive = false;
                     activeTemplateForDart = null;
                     selectedCreationPoints = [];
@@ -974,6 +1262,7 @@ function updateActiveToolsDock() {
             }
         });
     }
+
         if (typeof parallelBuildMode !== 'undefined' && parallelBuildMode) {
         activeTools.push({ id: 'parallel', label: 'Параллельное пост.', off: () => toggleParallelBuildMode() });
     }
