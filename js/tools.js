@@ -1025,26 +1025,15 @@ function executeSubpathDuplicate() {
     draw();
 }
 
-// --- ПЕРЕКЛЮЧЕНИЕ РАБОЧИХ ЭКРАНОВ И СОЗДАНИЕ ЛЕКАЛ ---
 function togglePatternCreationMode() {
     if (currentWorkScreen !== 'design') { currentStatusLog = "Создавать лекала можно только на экране 'Чертеж'!"; draw(); return; }
+    dartCreationActive = false;
+    activeTemplateForDart = null;
+    notchCreationActive = false;
+    activeTemplateForNotch = null;
     patternCreationActive = !patternCreationActive;
-    const btn = document.getElementById('btn-create-pattern');
-       if (patternCreationActive) {
-        if (deleteMode) toggleDeleteMode(); setDrawMode('none'); if (contourToolActive) toggleContourTool();
-        selectedCreationPoints = [];
-        patternFoldSegment = null;
-        btn.classList.add('btn-purple-active');
-        currentStatusLog = "Режим создания лекала активен: кликайте по точкам контура (двойной клик по прямой — сгиб детали).";
-    } else {
-        btn.classList.remove('btn-purple-active');
-        selectedCreationPoints = [];
-        patternFoldSegment = null;
-        currentStatusLog = "Режим создания лекала отменен.";
-    }
-
-    draw();
 }
+
 
 function switchWorkScreen(screenName) {
     currentWorkScreen = screenName;
@@ -1416,10 +1405,15 @@ function closePatternParamsModal(isConfirm) {
 
         currentStatusLog = `Лекало "${name}" сохранено!`;
     }
-    patternCreationActive = false; if (btn) btn.classList.remove('btn-purple-active'); selectedCreationPoints = [];
+        patternCreationActive = false;
+    dartCreationActive = false;
+    notchCreationActive = false;
+    if (btn) btn.classList.remove('btn-purple-active');
+    selectedCreationPoints = [];
     document.getElementById('pattern-has-darts').checked = false;
     if (document.getElementById('pattern-has-notches')) document.getElementById('pattern-has-notches').checked = false;
     draw();
+
 }
 
 let notchCreationActive = false;
@@ -4238,10 +4232,18 @@ function openGradingModal() {
 
 function getSelectedGradingTargetSizes(baseSize) {
     const sizesSet = new Set();
-    document.querySelectorAll('.grade-size-cb:checked').forEach(cb => {
-        const val = parseFloat(cb.value);
-        if (!isNaN(val) && val > 0 && val !== baseSize) sizesSet.add(val);
-    });
+    const modal = document.getElementById('grading-modal-overlay');
+    if (modal) {
+        modal.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
+            let val = parseFloat(cb.value);
+            if (isNaN(val) && cb.parentElement) {
+                const m = cb.parentElement.textContent.match(/\d{2,3}/);
+                if (m) val = parseFloat(m[0]);
+            }
+            if (!isNaN(val) && val > 0 && val !== baseSize) sizesSet.add(val);
+        });
+    }
+
 
     const customRaw = document.getElementById('grading-custom-sizes')?.value || "";
     customRaw.split(/[,;\s]+/).forEach(token => {
@@ -4608,10 +4610,18 @@ function openPropGradingResultModal() {
 
 function getSelectedPropGradingSizes(baseSize) {
     const sizesSet = new Set();
-    document.querySelectorAll('.prop-grade-size-cb:checked').forEach(cb => {
-        const val = parseFloat(cb.value);
-        if (!isNaN(val) && val > 0 && val !== baseSize) sizesSet.add(val);
-    });
+    const modal = document.getElementById('prop-grading-result-overlay');
+    if (modal) {
+        modal.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
+            let val = parseFloat(cb.value);
+            if (isNaN(val) && cb.parentElement) {
+                const m = cb.parentElement.textContent.match(/\d{2,3}/);
+                if (m) val = parseFloat(m[0]);
+            }
+            if (!isNaN(val) && val > 0 && val !== baseSize) sizesSet.add(val);
+        });
+    }
+
     const customRaw = document.getElementById('prop-grading-custom-sizes')?.value || "";
     customRaw.split(/[,;\s]+/).forEach(token => {
         const val = parseFloat(token.replace(',', '.'));
